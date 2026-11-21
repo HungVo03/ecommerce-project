@@ -18,7 +18,10 @@ Sources/
 ├── apps/
 │   ├── storefront/           # Next.js 15: Storefront, POS, KDS, Backoffice toàn diện
 │   │   ├── app/
-│   │   │   ├── page.tsx               # Trang chủ + Hero progressive zoom + MenuGrid (C05, C06, O01-O04)
+│   │   │   ├── page.tsx               # Trang chủ Trà Sữa Cưng (Cưng Tea) phong cách Korean Aesthetic Cafe Style B
+│   │   │   ├── menu/page.tsx          # Thực đơn chuyên sâu 3 dòng sản phẩm (Trà Sữa, Trà Trái Cây, Cà Phê), tìm kiếm & tùy biến ly
+│   │   │   ├── uu-dai/page.tsx        # Trang Khuyến mãi, Combo tiết kiệm & Voucher một chạm
+│   │   │   ├── ve-quan/page.tsx       # Trang Giới thiệu không gian cafe Hàn Quốc, cam kết chất lượng & hotline
 │   │   │   ├── login/page.tsx         # Xác thực nhân viên & MFA (A01)
 │   │   │   ├── tracking/page.tsx      # Tra cứu tiến độ đơn hàng (O05 - O07)
 │   │   │   ├── privacy/page.tsx       # Chính sách dữ liệu cá nhân & quyền riêng tư (U04 - U06)
