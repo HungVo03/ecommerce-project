@@ -1,0 +1,4 @@
+allowBuilds:
+  argon2: true
+  '@embedded-postgres/windows-x64': true
+  protobufjs: true

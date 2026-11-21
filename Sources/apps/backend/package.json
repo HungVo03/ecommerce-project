@@ -1,0 +1,38 @@
+{
+  "name": "ecommerce-backend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "start": "node run-dev.mjs",
+    "dev": "node run-dev.mjs",
+    "start:server": "node dist/api.js",
+    "start:worker": "node dist/worker.js",
+    "test": "node --test dist/**/*.test.js",
+    "test:integration": "node integration-a01.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "argon2": "^0.44.0",
+    "otplib": "^12.0.1",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "embedded-postgres": "18.7.0-beta.19",
+    "typescript": "^5.8.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "argon2",
+      "protobufjs"
+    ]
+  }
+}

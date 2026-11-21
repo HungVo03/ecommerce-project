@@ -1,0 +1,340 @@
+openapi: 3.1.0
+info:
+  title: Staff authentication API
+  version: 0.1.0
+paths:
+  /api/v1/catalog/admin/products/{productId}/modifier-groups:
+    put:
+      operationId: saveModifierGroups
+      summary: Replace modifier groups and surcharges
+      parameters:
+        - {in: path, name: productId, required: true, schema: {type: string}}
+        - {in: header, name: X-CSRF-Token, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, groups]
+              properties:
+                expectedVersion: {type: integer, minimum: 1}
+                groups:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, name, minSelections, maxSelections, options]
+                    properties:
+                      id: {type: string}
+                      name: {type: string}
+                      minSelections: {type: integer, minimum: 0}
+                      maxSelections: {type: integer, minimum: 0}
+                      options:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required: [id, name, surcharge, isDefault, active]
+                          properties:
+                            id: {type: string}
+                            name: {type: string}
+                            surcharge: {type: integer, minimum: 0}
+                            isDefault: {type: boolean}
+                            active: {type: boolean}
+      responses:
+        '200': {description: Product ID and new version.}
+        '400': {description: Invalid modifier configuration (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission or invalid CSRF token (FORBIDDEN)}
+        '409': {description: Version conflict (VERSION_CONFLICT)}
+  /api/v1/catalog/admin/products:
+    get:
+      operationId: listAdminProducts
+      summary: List catalog products for staff with catalog.read
+      parameters:
+        - {in: query, name: q, schema: {type: string, maxLength: 200}}
+        - {in: query, name: categoryId, schema: {type: string}}
+        - {in: query, name: active, schema: {type: boolean}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200': {description: Products, categories and nextCursor.}
+        '400': {description: Invalid filter (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission (FORBIDDEN)}
+    post:
+      operationId: saveProduct
+      summary: Save a product, variants, prices and audit atomically
+      parameters:
+        - {in: header, name: X-CSRF-Token, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [productId, expectedVersion, name, slug, categoryId, active, imageId, variants]
+              properties:
+                productId: {type: [string, 'null']}
+                expectedVersion: {type: [integer, 'null']}
+                name: {type: string, minLength: 1, maxLength: 200}
+                slug: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 200}
+                categoryId: {type: string}
+                active: {type: boolean}
+                imageId: {type: [string, 'null'], description: Media must have READY status.}
+                variants:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, name, price]
+                    properties:
+                      id: {type: string}
+                      name: {type: string}
+                      price: {type: integer, minimum: 0}
+      responses:
+        '200': {description: Product ID and new version.}
+        '400': {description: Invalid data, duplicate slug or unavailable media (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission or invalid CSRF token (FORBIDDEN)}
+        '409': {description: Version conflict (VERSION_CONFLICT)}
+  /api/v1/audit-entries:
+    get:
+      operationId: listAuditEntries
+      summary: List redacted audit entries for staff with audit.read
+      parameters:
+        - {in: query, name: resourceId, schema: {type: string}}
+        - {in: query, name: actorId, schema: {type: string}}
+        - {in: query, name: action, schema: {type: string}}
+        - {in: query, name: dateFrom, schema: {type: string, format: date-time}}
+        - {in: query, name: dateTo, schema: {type: string, format: date-time}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200':
+          description: Descending audit entries with redacted before/after values and nextCursor.
+        '400': {description: Invalid filter (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission (FORBIDDEN)}
+  /api/v1/settings/store:
+    get:
+      operationId: readStoreSettings
+      summary: Read store settings with settings.read permission
+      responses:
+        '200': {description: Store configuration including version, opening hours, delivery fee and radius.}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission (FORBIDDEN)}
+        '404': {description: Store configuration not found (NOT_FOUND)}
+    put:
+      operationId: saveStoreSettings
+      summary: Update store settings with optimistic concurrency
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, displayName, timeZone, pickupEnabled, deliveryEnabled, hotline, deliveryFeeVnd, deliveryRadiusKm, overloadOrderLimit, hours]
+              properties:
+                expectedVersion: {type: integer, minimum: 1}
+                displayName: {type: string, minLength: 1, maxLength: 200}
+                timeZone: {type: string, description: IANA time zone}
+                pickupEnabled: {type: boolean}
+                deliveryEnabled: {type: boolean}
+                hotline: {type: string, minLength: 1, maxLength: 30}
+                deliveryFeeVnd: {type: integer, minimum: 0, maximum: 2147483647}
+                deliveryRadiusKm: {type: number, minimum: 0, multipleOf: 0.01, exclusiveMaximum: 1000000}
+                overloadOrderLimit: {type: integer, minimum: 1, maximum: 2147483647}
+                hours:
+                  type: array
+                  maxItems: 7
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [dayOfWeek, opensAt, closesAt]
+                    properties:
+                      dayOfWeek: {type: integer, minimum: 0, maximum: 6, description: Sunday is 0.}
+                      opensAt: {type: string, example: '08:00'}
+                      closesAt: {type: string, example: '21:00'}
+      responses:
+        '200': {description: Settings saved and audit entry recorded.}
+        '400': {description: Invalid input (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission or invalid CSRF token (FORBIDDEN)}
+        '409': {description: Version conflict (VERSION_CONFLICT)}
+  /api/v1/staff/members:
+    get:
+      operationId: listStaffMembers
+      summary: List staff and roles in the administrator's permission scope
+      parameters:
+        - {in: query, name: q, schema: {type: string, maxLength: 200}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200': {description: Staff items, grantable roles, and nextCursor.}
+        '400': {description: Invalid filter (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission (FORBIDDEN)}
+    post:
+      operationId: saveStaffMember
+      summary: Create or update a staff member with a session and staff.manage
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [memberId, username, displayName, roleIds, active, expectedVersion]
+              properties:
+                memberId: {type: [string, 'null']}
+                username: {type: string, pattern: '^[a-zA-Z0-9_.-]{1,100}$'}
+                displayName: {type: string, minLength: 1, maxLength: 200}
+                roleIds: {type: array, uniqueItems: true, maxItems: 50, items: {type: string}}
+                active: {type: boolean}
+                expectedVersion: {type: [integer, 'null']}
+                password: {type: string, minLength: 12, maxLength: 1024, description: Required when creating a member.}
+                email: {type: [string, 'null']}
+                phone: {type: [string, 'null']}
+      responses:
+        '200':
+          description: Member saved and audit entry recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id: {type: string}
+                      version: {type: integer}
+        '400': {description: Invalid input or duplicate username (VALIDATION_ERROR)}
+        '401': {description: Invalid session (UNAUTHENTICATED)}
+        '403': {description: Insufficient permission or invalid CSRF token (FORBIDDEN)}
+        '409': {description: Version conflict (VERSION_CONFLICT)}
+  /api/v1/staff/sessions:
+    post:
+      operationId: createStaffSession
+      summary: Authenticate staff and complete an optional TOTP challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [username, password]
+                  properties:
+                    username: {type: string, minLength: 1, maxLength: 100}
+                    password: {type: string, minLength: 1, maxLength: 1024}
+                - type: object
+                  additionalProperties: false
+                  required: [mfaChallengeId, mfaCode]
+                  properties:
+                    mfaChallengeId: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                    mfaCode: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: MFA_REQUIRED with challengeId and null actor, or AUTHENTICATED with actor and a secure HttpOnly session cookie.
+          headers:
+            X-Request-Id: {schema: {type: string}}
+            Set-Cookie: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    oneOf:
+                      - type: object
+                        required: [state, challengeId, actor]
+                        properties:
+                          state: {const: MFA_REQUIRED}
+                          challengeId: {type: string}
+                          actor: {type: 'null'}
+                      - type: object
+                        required: [state, actor, csrfToken]
+                        properties:
+                          state: {const: AUTHENTICATED}
+                          csrfToken: {type: string, description: Send in X-CSRF-Token for state-changing staff requests.}
+                          actor:
+                            type: object
+                            required: [id, displayName, permissions]
+                            properties:
+                              id: {type: string}
+                              displayName: {type: string}
+                              permissions: {type: array, items: {type: string}}
+        '400': {description: Invalid input}
+        '401': {description: Invalid credentials or challenge (AUTH_INVALID)}
+        '429': {description: Rate limit exceeded (RATE_LIMITED)}
+  /api/v1/staff/session:
+    delete:
+      operationId: endStaffSession
+      summary: Revoke the current staff session
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Session revoked and cookie cleared.
+          headers:
+            Set-Cookie: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [signedOut]
+                    properties:
+                      signedOut: {const: true}
+        '401': {description: Session missing, invalid or expired (UNAUTHENTICATED)}
+        '403': {description: Invalid CSRF token (FORBIDDEN)}
+  /api/v1/staff/me:
+    get:
+      operationId: readStaffIdentity
+      summary: Read the active staff identity and CSRF token
+      responses:
+        '200':
+          description: Current staff identity for the configured store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, displayName, permissions, storeId, csrfToken]
+                    properties:
+                      id: {type: string}
+                      displayName: {type: string}
+                      permissions: {type: array, items: {type: string}}
+                      storeId: {type: string}
+                      csrfToken: {type: string}
+        '401': {description: Session missing, invalid, expired or staff inactive (UNAUTHENTICATED)}
