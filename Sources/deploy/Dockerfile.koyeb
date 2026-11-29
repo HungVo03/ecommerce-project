@@ -1,18 +1,18 @@
-# Dockerfile for Koyeb (runs both API and Background Worker in 1 container)
+# Dockerfile for Render / Koyeb (runs both API and Background Worker in 1 container)
 # Build context: Sources/apps/backend
-FROM node:20-alpine AS builder
+FROM node:20-slim AS builder
 
 WORKDIR /app
-RUN apk add --no-cache python3 make g++ && npm install -g pnpm@12.14.0
+RUN npm install -g pnpm@12.14.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install
 
 COPY tsconfig.json ./
 COPY src/ ./src/
 RUN pnpm build && pnpm prune --prod
 
-FROM node:20-alpine AS runner
+FROM node:20-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
