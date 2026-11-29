@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "tsc",
+    "predev": "npm run build",
     "start": "node run-dev.mjs",
     "dev": "node run-dev.mjs",
     "start:server": "node dist/api.js",

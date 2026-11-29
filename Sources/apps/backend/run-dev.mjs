@@ -8,28 +8,8 @@ import { hash as hashPassword } from 'argon2';
 import { authenticator } from 'otplib';
 
 import { fileURLToPath } from 'node:url';
-import { execSync } from 'node:child_process';
 
 const backendDir = fileURLToPath(new URL('.', import.meta.url));
-
-function killPort(port) {
-  try {
-    if (process.platform === 'win32') {
-      const out = execSync(`netstat -ano | findstr :${port} | findstr LISTENING`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
-      const lines = out.trim().split('\n');
-      for (const line of lines) {
-        const parts = line.trim().split(/\s+/);
-        const pid = parts[parts.length - 1];
-        if (pid && pid !== '0' && pid !== String(process.pid)) {
-          try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' }); } catch {}
-        }
-      }
-    }
-  } catch {}
-}
-
-killPort(55432);
-killPort(3001);
 
 console.log('----------------------------------------------------');
 console.log('🍃 VÉRITÉ Swiss Modern Luxury E-Commerce Backend 🍃');
