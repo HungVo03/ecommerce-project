@@ -26,13 +26,27 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 
 export const metadata: Metadata = {
   title: 'Trà Sữa Cưng (Cưng Tea) · Korean Aesthetic Cafe & Tea Atelier',
-  description: 'Trà Sữa Cưng (Cưng Tea) - Thương hiệu trà sữa nướng, trà trái cây tươi và cà phê phong cách Hàn Quốc ấm cúng & hiện đại.'
+  description: 'Trà Sữa Cưng (Cưng Tea) - Thương hiệu trà sữa nướng, trà trái cây tươi và cà phê phong cách Hàn Quốc ấm cúng & hiện đại.',
+  applicationName: 'Cưng Tea',
+  appleWebApp: {
+    capable: true,
+    title: 'Cưng Tea',
+    statusBarStyle: 'black-translucent',
+  },
+  formatDetection: {
+    telephone: false,
+  },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 5
+  maximumScale: 5,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#FAF8F5' },
+    { media: '(prefers-color-scheme: dark)', color: '#12110F' },
+  ],
 };
 
 export default function RootLayout({
@@ -59,7 +73,7 @@ export default function RootLayout({
               <Navbar />
 
               {/* Main content view */}
-              <main className="flex-1">
+              <main className="flex-1 pb-20 md:pb-0">
                 {children}
               </main>
 
