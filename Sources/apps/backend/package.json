@@ -9,6 +9,7 @@
     "dev": "node run-dev.mjs",
     "start:server": "node dist/api.js",
     "start:worker": "node dist/worker.js",
+    "start:all": "node dist/start-all.js",
     "test": "node --test dist/**/*.test.js",
     "test:integration": "node integration-a01.mjs"
   },

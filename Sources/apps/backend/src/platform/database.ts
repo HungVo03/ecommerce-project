@@ -13,11 +13,16 @@ export function getDatabasePool(customConfig?: PoolConfig): Pool {
     if (!connectionString) {
       throw new Error('DATABASE_URL is required to initialize database pool');
     }
+    const useSsl =
+      process.env.PG_SSL === 'true' ||
+      connectionString.includes('sslmode=require');
+
     sharedPool = new Pool({
       connectionString,
       max: Number(process.env.PG_POOL_MAX || 20),
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
+      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
       ...customConfig,
     });
 
