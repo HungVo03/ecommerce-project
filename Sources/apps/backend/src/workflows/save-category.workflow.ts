@@ -25,7 +25,7 @@ export class SaveCategoryWorkflow {
     const conflict = () => new HttpException({ error: { code: 'VERSION_CONFLICT', message: 'Phiên bản không hợp lệ.' } }, 409);
 
     try {
-      return await this.catalog.transaction(async client => {
+      const res = await this.catalog.transaction(async client => {
         const actorId = await this.access.authorizeWrite(client, token, csrf, 'catalog.write');
 
         let id = input.categoryId;
@@ -60,6 +60,8 @@ export class SaveCategoryWorkflow {
 
         return { id, version };
       });
+      this.catalog.notifyInvalidate();
+      return res;
     } catch (error) {
       if ((error as { code?: string }).code === '23505') throw invalid('Slug danh mục đã tồn tại.');
       throw error;

@@ -6,6 +6,13 @@ import { AccessService, StoreSettingsInput } from './access.service';
 export class SettingsController {
   constructor(private readonly service: AccessService) {}
 
+  /** Public contact details; excludes administrative and payment configuration. */
+  @Get('public')
+  async readPublic(@Res({passthrough:true}) response: Response): Promise<object> {
+    response.setHeader('Cache-Control', 'no-store');
+    return {data: await this.service.readPublicStoreSettings()};
+  }
+
   /** Reads the current store configuration for an authorized staff session. */
   @Get('store')
   async read(@Req() request: Request): Promise<object> {

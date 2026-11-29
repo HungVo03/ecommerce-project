@@ -47,25 +47,72 @@ export class FulfillmentService {
         return existing.rows[0].response_body;
       }
 
-      const unitRes = await client.query<{ id: string; order_id: string; status: string; version: number }>(
-        'SELECT id, order_id, status, version FROM order_units WHERE id=$1 FOR UPDATE',
-        [unitId]
-      );
-      if (!unitRes.rows[0]) {
+      const unitLookup = await client.query<{ order_id: string }>('SELECT order_id FROM order_units WHERE id=$1', [unitId]);
+      if (!unitLookup.rows[0]) {
         throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Ly không tồn tại.' } }, 404);
       }
-      const unit = unitRes.rows[0];
 
-      const orderRes = await client.query<{ id: string; version: number; fulfillment_status: string }>(
-        'SELECT id, version, fulfillment_status FROM orders WHERE id=$1 FOR UPDATE',
-        [unit.order_id]
+      const orderRes = await client.query<{ id: string; version: number; status: string; fulfillment_status: string }>(
+        'SELECT id, version, status, fulfillment_status FROM orders WHERE id=$1 FOR UPDATE',
+        [unitLookup.rows[0].order_id]
       );
       if (!orderRes.rows[0] || orderRes.rows[0].version !== expectedVersion) {
         throw new HttpException({ error: { code: 'VERSION_CONFLICT', message: 'Phiên bản không hợp lệ.' } }, 409);
       }
+      if (orderRes.rows[0].status === 'CANCELLED') {
+        throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Đơn hàng đã bị hủy.' } }, 400);
+      }
 
-      if (!['QUEUED', 'PENDING'].includes(unit.status)) {
+      const unitRes = await client.query<{ id: string; order_id: string; status: string; version: number }>(
+        'SELECT id, order_id, status, version FROM order_units WHERE id=$1 FOR UPDATE',
+        [unitId]
+      );
+      const unit = unitRes.rows[0];
+
+      if (!unit || !['QUEUED', 'PENDING'].includes(unit.status)) {
         throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Trạng thái ly không hợp lệ để bắt đầu.' } }, 400);
+      }
+
+      // Consume HELD stock reservations on preparation start
+      const heldRes = await client.query<{ id: string; ingredient_id: string; quantity: string }>(
+        `SELECT id, ingredient_id, quantity::text
+         FROM stock_reservations
+         WHERE order_unit_id = $1 AND status = 'HELD'
+         ORDER BY ingredient_id ASC
+         FOR UPDATE`,
+        [unitId]
+      );
+      for (const res of heldRes.rows) {
+        const qty = parseFloat(res.quantity) || 0;
+        const ingRes = await client.query<{ on_hand: string; name: string }>(
+          'SELECT on_hand::text, name FROM ingredients WHERE id = $1 FOR UPDATE',
+          [res.ingredient_id]
+        );
+        const onHand = parseFloat(ingRes.rows[0]?.on_hand ?? '0') || 0;
+        if (onHand < qty) {
+          throw new HttpException(
+            {
+              error: {
+                code: 'INSUFFICIENT_STOCK',
+                message: `Không đủ tồn kho nguyên liệu (${ingRes.rows[0]?.name ?? res.ingredient_id}) để bắt đầu pha chế.`,
+              },
+            },
+            409
+          );
+        }
+        await client.query(
+          `UPDATE ingredients
+           SET on_hand = on_hand - $1, reserved = GREATEST(0, reserved - $1), version = version + 1
+           WHERE id = $2`,
+          [qty, res.ingredient_id]
+        );
+        await client.query("UPDATE stock_reservations SET status = 'CONSUMED' WHERE id = $1", [res.id]);
+        await client.query(
+          `INSERT INTO stock_ledger_entries(id, ingredient_id, order_unit_id, movement_type, quantity_delta, dedup_key, reason, actor_id)
+           VALUES($1, $2, $3, 'CONSUME_ORDER', $4, $5, 'CONSUME_ORDER', $6)
+           ON CONFLICT (dedup_key) DO NOTHING`,
+          ['stk_' + randomBytes(8).toString('hex'), res.ingredient_id, unitId, -qty, 'con_ord_' + res.id, actorId]
+        );
       }
 
       const runId = 'run_' + randomBytes(8).toString('hex');
@@ -128,19 +175,27 @@ export class FulfillmentService {
         return existing.rows[0].response_body;
       }
 
+      const unitLookup = await client.query<{ order_id: string }>('SELECT order_id FROM order_units WHERE id=$1', [unitId]);
+      if (!unitLookup.rows[0]) throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Ly không tồn tại.' } }, 404);
+
+      const orderRes = await client.query<{ id: string; version: number; status: string }>(
+        'SELECT id, version, status FROM orders WHERE id=$1 FOR UPDATE',
+        [unitLookup.rows[0].order_id]
+      );
+      if (!orderRes.rows[0] || orderRes.rows[0].version !== input.expectedVersion) {
+        throw new HttpException({ error: { code: 'VERSION_CONFLICT', message: 'Phiên bản không hợp lệ.' } }, 409);
+      }
+      if (orderRes.rows[0].status === 'CANCELLED') {
+        throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Đơn hàng đã bị hủy.' } }, 400);
+      }
+
       const unitRes = await client.query<{ id: string; order_id: string; status: string }>(
         'SELECT id, order_id, status FROM order_units WHERE id=$1 FOR UPDATE',
         [unitId]
       );
-      if (!unitRes.rows[0]) throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Ly không tồn tại.' } }, 404);
       const unit = unitRes.rows[0];
-
-      const orderRes = await client.query<{ id: string; version: number }>(
-        'SELECT id, version FROM orders WHERE id=$1 FOR UPDATE',
-        [unit.order_id]
-      );
-      if (!orderRes.rows[0] || orderRes.rows[0].version !== input.expectedVersion) {
-        throw new HttpException({ error: { code: 'VERSION_CONFLICT', message: 'Phiên bản không hợp lệ.' } }, 409);
+      if (!unit || unit.status === 'CANCELLED') {
+        throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Ly đã bị hủy.' } }, 400);
       }
 
       if (input.command === 'READY') {
@@ -160,6 +215,18 @@ export class FulfillmentService {
         const orderVersion = orderRes.rows[0].version + 1;
         const newFulfillmentStatus = (remaining.rows[0]?.count ?? 0) === 0 ? 'READY_FOR_HANDOFF' : 'PREPARING';
         await client.query('UPDATE orders SET fulfillment_status=$2, version=$3 WHERE id=$1', [unit.order_id, newFulfillmentStatus, orderVersion]);
+
+        // G5: Emit outbox event
+        await client.query(
+          `INSERT INTO outbox_events(id, event_type, schema_version, aggregate_id, payload, status)
+           VALUES($1, $2, 1, $3, $4, 'PENDING')`,
+          [
+            'evt_' + randomBytes(8).toString('hex'),
+            'unit.ready',
+            unitId,
+            JSON.stringify({ unitId, orderId: unit.order_id, actorId })
+          ]
+        );
 
         const result = { unitId, status: 'READY', orderVersion };
         await client.query(
@@ -217,19 +284,27 @@ export class FulfillmentService {
         return existing.rows[0].response_body;
       }
 
-      const unitRes = await client.query<{ id: string; order_id: string; status: string }>(
-        'SELECT id, order_id, status FROM order_units WHERE id=$1 FOR UPDATE',
-        [unitId]
-      );
-      if (!unitRes.rows[0]) throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Ly không tồn tại.' } }, 404);
-      const unit = unitRes.rows[0];
+      const unitLookup = await client.query<{ order_id: string }>('SELECT order_id FROM order_units WHERE id=$1', [unitId]);
+      if (!unitLookup.rows[0]) throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Ly không tồn tại.' } }, 404);
 
-      const orderRes = await client.query<{ id: string; version: number }>(
-        'SELECT id, version FROM orders WHERE id=$1 FOR UPDATE',
-        [unit.order_id]
+      const orderRes = await client.query<{ id: string; version: number; status: string }>(
+        'SELECT id, version, status FROM orders WHERE id=$1 FOR UPDATE',
+        [unitLookup.rows[0].order_id]
       );
       if (!orderRes.rows[0] || orderRes.rows[0].version !== input.expectedVersion) {
         throw new HttpException({ error: { code: 'VERSION_CONFLICT', message: 'Phiên bản không hợp lệ.' } }, 409);
+      }
+      if (orderRes.rows[0].status === 'CANCELLED') {
+        throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Đơn hàng đã bị hủy.' } }, 400);
+      }
+
+      const unitRes = await client.query<{ id: string; order_id: string; variant_id: string; status: string }>(
+        'SELECT id, order_id, variant_id, status FROM order_units WHERE id=$1 FOR UPDATE',
+        [unitId]
+      );
+      const unit = unitRes.rows[0];
+      if (!unit || unit.status === 'CANCELLED') {
+        throw new HttpException({ error: { code: 'INVALID_TRANSITION', message: 'Ly đã bị hủy.' } }, 400);
       }
 
       const runId = 'run_' + randomBytes(8).toString('hex');
@@ -237,6 +312,40 @@ export class FulfillmentService {
         'INSERT INTO preparation_events(id, unit_id, kind, reason, actor_id) VALUES($1, $2, $3, $4, $5)',
         [runId, unitId, 'REMAKE', input.reason, actorId]
       );
+
+      // Deduct supplemental BOM ingredients if active recipe exists and on_hand is sufficient
+      const latestRecipe = await client.query<{ id: string }>(
+        `SELECT id FROM recipe_versions WHERE variant_id = $1 AND effective_at <= now() ORDER BY version DESC LIMIT 1`,
+        [unit.variant_id]
+      );
+      if (latestRecipe.rows[0]) {
+        const recipeId = latestRecipe.rows[0].id;
+        const baseBom = await client.query<{ ingredient_id: string; quantity: string }>(
+          'SELECT ingredient_id, quantity::text FROM recipe_ingredients WHERE recipe_id = $1 ORDER BY ingredient_id ASC',
+          [recipeId]
+        );
+        for (const ing of baseBom.rows) {
+          const qty = parseFloat(ing.quantity) || 0;
+          if (qty <= 0) continue;
+          const ingRow = await client.query<{ on_hand: string }>(
+            'SELECT on_hand::text FROM ingredients WHERE id = $1 FOR UPDATE',
+            [ing.ingredient_id]
+          );
+          const onHand = parseFloat(ingRow.rows[0]?.on_hand || '0') || 0;
+          if (onHand >= qty) {
+            await client.query(
+              'UPDATE ingredients SET on_hand = on_hand - $1, version = version + 1 WHERE id = $2',
+              [qty, ing.ingredient_id]
+            );
+            await client.query(
+              `INSERT INTO stock_ledger_entries(id, ingredient_id, order_unit_id, movement_type, quantity_delta, dedup_key, reason, actor_id)
+               VALUES($1, $2, $3, 'CONSUME_REMAKE', $4, $5, $6, $7)
+               ON CONFLICT (dedup_key) DO NOTHING`,
+              ['stk_' + randomBytes(8).toString('hex'), ing.ingredient_id, unitId, -qty, `remake_${runId}_${ing.ingredient_id}`, input.reason, actorId]
+            );
+          }
+        }
+      }
 
       await client.query('UPDATE order_units SET status=$2, version=version+1 WHERE id=$1', [unitId, 'STARTED']);
       const orderVersion = orderRes.rows[0].version + 1;

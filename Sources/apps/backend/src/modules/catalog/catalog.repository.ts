@@ -1,14 +1,41 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
+import { getDatabasePool } from '../../platform/database';
 
 @Injectable()
 export class CatalogRepository implements OnModuleDestroy {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  private readonly pool = getDatabasePool();
+  private readonly invalidationCallbacks: Set<() => void> = new Set();
+
+  /** Registers a callback to be notified when catalog data is modified. */
+  onInvalidate(callback: () => void): () => void {
+    this.invalidationCallbacks.add(callback);
+    return () => this.invalidationCallbacks.delete(callback);
+  }
+
+  /** Broadcasts invalidation event to all listeners (e.g. CatalogService cache). */
+  notifyInvalidate(): void {
+    for (const callback of this.invalidationCallbacks) {
+      try {
+        callback();
+      } catch {}
+    }
+  }
+
+  /** Returns a lightweight version stamp across catalog tables to detect external updates (e.g. worker auto-resume). */
+  async getCatalogVersionStamp(): Promise<string> {
+    const res = await this.pool.query<{ stamp: string }>(
+      `SELECT concat_ws(':',
+        (SELECT COALESCE(SUM(version), 0) FROM catalog_products),
+        (SELECT COALESCE(SUM(version), 0) FROM catalog_variants),
+        (SELECT COALESCE(SUM(version), 0) FROM catalog_modifier_options)
+      ) AS stamp`
+    );
+    return res.rows[0]?.stamp ?? '0';
+  }
 
   /** Closes the catalog database pool during shutdown. */
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
+  async onModuleDestroy(): Promise<void> {}
 
   /** Runs the catalog and pricing workflow atomically. */
   async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -28,11 +55,16 @@ export class CatalogRepository implements OnModuleDestroy {
 
   /** Lists products, including inactive ones, and available categories for admin. */
   async listProducts(filters: { q?: string; categoryId?: string; active?: boolean; cursor?: string; limit: number }): Promise<object> {
-    const result = await this.pool.query<{ id: string; name: string; category_id: string; active: boolean; version: number }>(
-      `SELECT id, name, category_id, active, version FROM catalog_products
-       WHERE ($1::text IS NULL OR strpos(lower(name), lower($1)) > 0)
-         AND ($2::text IS NULL OR category_id = $2) AND ($3::boolean IS NULL OR active = $3)
-         AND ($4::text IS NULL OR id > $4) ORDER BY id LIMIT $5`,
+    const result = await this.pool.query<{
+      id: string; name: string; category_id: string; active: boolean; version: number; image_id: string | null; image_url: string | null;
+    }>(
+      `SELECT p.id, p.name, p.category_id, p.active, p.version, p.image_id,
+              COALESCE(p.image_url, m.image_url, (CASE WHEN p.image_id IS NOT NULL THEN '/api/v1/media/' || p.image_id ELSE NULL END)) AS image_url
+       FROM catalog_products p
+       LEFT JOIN media_assets m ON m.id = p.image_id
+       WHERE ($1::text IS NULL OR strpos(lower(p.name), lower($1)) > 0)
+         AND ($2::text IS NULL OR p.category_id = $2) AND ($3::boolean IS NULL OR p.active = $3)
+         AND ($4::text IS NULL OR p.id > $4) ORDER BY p.id LIMIT $5`,
       [filters.q ?? null, filters.categoryId ?? null, filters.active ?? null, filters.cursor ?? null, filters.limit + 1]
     );
     const categories = await this.pool.query<{ id: string; name: string; version: number }>(
@@ -40,7 +72,15 @@ export class CatalogRepository implements OnModuleDestroy {
     );
     const page = result.rows.slice(0, filters.limit);
     return {
-      items: page.map(p => ({ id: p.id, name: p.name, categoryId: p.category_id, active: p.active, version: p.version })),
+      items: page.map(p => ({
+        id: p.id,
+        name: p.name,
+        categoryId: p.category_id,
+        active: p.active,
+        version: p.version,
+        imageId: p.image_id,
+        imageUrl: p.image_url,
+      })),
       categories: categories.rows,
       nextCursor: result.rows.length > filters.limit ? page[page.length - 1].id : null,
     };
@@ -49,8 +89,15 @@ export class CatalogRepository implements OnModuleDestroy {
   /** Reads complete product administration detail including variants and modifier groups. */
   async readAdminProduct(productId: string): Promise<object | null> {
     const prodRes = await this.pool.query<{
-      id: string; name: string; slug: string; category_id: string; active: boolean; version: number; image_id: string | null;
-    }>('SELECT id, name, slug, category_id, active, version, image_id FROM catalog_products WHERE id = $1', [productId]);
+      id: string; name: string; slug: string; category_id: string; active: boolean; suspended: boolean; resume_at: string | null; taste_description: string | null; version: number; image_id: string | null; image_url: string | null;
+    }>(
+      `SELECT p.id, p.name, p.slug, p.category_id, p.active, p.suspended, p.resume_at::text, p.taste_description, p.version, p.image_id,
+              COALESCE(p.image_url, m.image_url, (CASE WHEN p.image_id IS NOT NULL THEN '/api/v1/media/' || p.image_id ELSE NULL END)) AS image_url
+       FROM catalog_products p
+       LEFT JOIN media_assets m ON m.id = p.image_id
+       WHERE p.id = $1`,
+      [productId]
+    );
     if (!prodRes.rows[0]) return null;
     const p = prodRes.rows[0];
 
@@ -109,8 +156,12 @@ export class CatalogRepository implements OnModuleDestroy {
       slug: p.slug,
       categoryId: p.category_id,
       active: p.active,
+      suspended: p.suspended,
+      resumeAt: p.resume_at,
+      tasteDescription: p.taste_description,
       version: p.version,
       imageId: p.image_id,
+      imageUrl: p.image_url,
       variants: varRes.rows.map(v => ({ id: v.id, name: v.name, price: Number(v.price) })),
       modifierGroups,
     };
@@ -124,13 +175,16 @@ export class CatalogRepository implements OnModuleDestroy {
     else if (filters.sort === 'name') orderBy = 'p.name ASC, p.id ASC';
 
     const result = await this.pool.query<{
-      id: string; slug: string; name: string; image_id: string | null; taste_description: string | null;
-      from_price: number; available: boolean;
+      id: string; slug: string; name: string; category_id: string; image_id: string | null; taste_description: string | null;
+      from_price: number; available: boolean; image_url: string | null;
     }>(
-      `SELECT p.id, p.slug, p.name, p.image_id, p.taste_description,
+      `SELECT p.id, p.slug, p.name, p.category_id, p.image_id, p.taste_description,
+              COALESCE(p.image_url, m.image_url, (CASE WHEN p.image_id IS NOT NULL THEN '/api/v1/media/' || p.image_id ELSE NULL END)) AS image_url,
               COALESCE(min_p.from_price, 0)::bigint AS from_price,
               (NOT p.suspended AND COALESCE(min_p.active_unsuspended_count, 0) > 0) AS available
        FROM catalog_products p
+       JOIN catalog_categories c ON c.id = p.category_id AND c.active = true
+       LEFT JOIN media_assets m ON m.id = p.image_id
        LEFT JOIN LATERAL (
          SELECT MIN(vp.amount_vnd) AS from_price,
                 COUNT(CASE WHEN v.active AND NOT v.suspended THEN 1 END) AS active_unsuspended_count
@@ -156,7 +210,8 @@ export class CatalogRepository implements OnModuleDestroy {
         id: p.id,
         slug: p.slug,
         name: p.name,
-        imageUrl: p.image_id ? `/api/v1/media/${p.image_id}` : null,
+        categoryId: p.category_id,
+        imageUrl: p.image_url,
         fromPrice: Number(p.from_price),
         available: p.available,
         tasteDescription: p.taste_description,
@@ -169,8 +224,15 @@ export class CatalogRepository implements OnModuleDestroy {
   /** Reads a single public menu item by slug with all active variants and options. */
   async getPublicMenuItem(slug: string): Promise<object | null> {
     const prodRes = await this.pool.query<{
-      id: string; name: string; image_id: string | null; suspended: boolean;
-    }>('SELECT id, name, image_id, suspended FROM catalog_products WHERE slug = $1 AND active = true', [slug]);
+      id: string; name: string; image_id: string | null; image_url: string | null; suspended: boolean;
+    }>(
+      `SELECT p.id, p.name, p.image_id, p.suspended,
+              COALESCE(p.image_url, m.image_url, (CASE WHEN p.image_id IS NOT NULL THEN '/api/v1/media/' || p.image_id ELSE NULL END)) AS image_url
+       FROM catalog_products p
+       LEFT JOIN media_assets m ON m.id = p.image_id
+       WHERE p.slug = $1 AND p.active = true`,
+      [slug]
+    );
     if (!prodRes.rows[0]) return null;
     const p = prodRes.rows[0];
 
@@ -212,7 +274,7 @@ export class CatalogRepository implements OnModuleDestroy {
     return {
       id: p.id,
       name: p.name,
-      imageUrl: p.image_id ? `/api/v1/media/${p.image_id}` : null,
+      imageUrl: p.image_url,
       variants: varRes.rows.map(v => ({
         id: v.id,
         name: v.name,

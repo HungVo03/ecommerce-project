@@ -125,3 +125,8 @@ test('calculateCouponDiscount handles FREE_SHIPPING', () => {
   assert.equal(calc.deliveryDiscount, 15000);
   assert.equal(calc.discount, 0);
 });
+
+test('new customer coupon requires a verified customer history', () => {
+  const coupon: EnhancedCouponRow = { ...baseCoupon, target_config: { audience: 'NEW_CUSTOMER' } };
+  assert.equal(evaluateCouponEligibility(coupon, { channel: 'WEB', fulfillmentKind: 'PICKUP', subtotal: 100000, totalQuantity: 1 }, {}).eligible, false);
+});

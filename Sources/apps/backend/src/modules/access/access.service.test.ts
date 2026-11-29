@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { hash as hashPassword } from 'argon2';
-import { AccessService } from './access.service';
+import { AccessService, hasPermission } from './access.service';
 import { AccessRepository, Staff } from './access.repository';
 
 test('valid credentials issue an MFA challenge without a session', async () => {
@@ -23,4 +23,37 @@ test('invalid password is rejected without creating a challenge', async () => {
 test('rate limit rejects before looking up credentials', async () => {
   const repository = { allow: async () => false } as unknown as AccessRepository;
   await assert.rejects(() => new AccessService(repository).login({ username: 'staff', password: 'x' }, '127.0.0.1'), { status: 429 });
+});
+
+test('hasPermission maps catalog permissions to backend checks without escalating write access', () => {
+  assert.equal(hasPermission(['finance.read'], 'payments.read'), true);
+  assert.equal(hasPermission(['cash.manage'], 'payments.read'), true);
+  assert.equal(hasPermission(['pricing.manage'], 'pricing.promotions'), true);
+  assert.equal(hasPermission(['pricing.promotions'], 'pricing.promotions'), true);
+  assert.equal(hasPermission(['pricing.promotions'], 'pricing.manage'), false);
+  assert.equal(hasPermission(['reports.read'], 'reports.analytics'), true);
+  assert.equal(hasPermission(['care.read'], 'crm.read'), true);
+  assert.equal(hasPermission(['care.read'], 'crm.identity.manage'), false);
+});
+
+test('identity distinguishes role_admin from role_manager and preserves roleNames', async () => {
+  process.env.STORE_ID = 'store_test';
+  const token = 'a'.repeat(43);
+  const makeService = (roleIds: string[], roleNames: string[]) => new AccessService({
+    findSessionStaff: async () => ({
+      id: '1000000008', username: 'quan-ly', display_name: 'Nguyễn Văn Quản Lý',
+      password_hash: 'h', active: true, permissions: ['staff.manage'],
+      mfa_secret_encrypted: null, last_totp_step: '0', role_ids: roleIds, role_names: roleNames,
+    } as Staff),
+  } as unknown as AccessRepository);
+
+  const manager = await makeService(['role_manager'], ['Quản Lý Cửa Hàng']).identity(token) as { role: string; roleIds: string[]; roleNames: string[] };
+  assert.equal(manager.role, 'manager');
+  assert.deepEqual(manager.roleIds, ['role_manager']);
+  assert.deepEqual(manager.roleNames, ['Quản Lý Cửa Hàng']);
+
+  const admin = await makeService(['admin'], ['Tổng Quản Lý']).identity(token) as { role: string; roleIds: string[]; roleNames: string[] };
+  assert.equal(admin.role, 'admin');
+  assert.deepEqual(admin.roleIds, ['role_admin']);
+  assert.deepEqual(admin.roleNames, ['Tổng Quản Lý']);
 });

@@ -1,14 +1,13 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
 import { EnhancedCouponRow } from './promotions.types';
+import { getDatabasePool } from '../../platform/database';
 
 @Injectable()
 export class PricingRepository implements OnModuleDestroy {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  private readonly pool = getDatabasePool();
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
+  async onModuleDestroy(): Promise<void> {}
 
   async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();

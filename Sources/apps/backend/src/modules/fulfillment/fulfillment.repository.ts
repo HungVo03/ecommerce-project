@@ -1,13 +1,12 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
+import { getDatabasePool } from '../../platform/database';
 
 @Injectable()
 export class FulfillmentRepository implements OnModuleDestroy {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  private readonly pool = getDatabasePool();
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
+  async onModuleDestroy(): Promise<void> {}
 
   async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
@@ -41,24 +40,44 @@ export class FulfillmentRepository implements OnModuleDestroy {
       JOIN orders o ON o.id = u.order_id
       JOIN catalog_products p ON p.id = u.product_id
       JOIN catalog_variants v ON v.id = u.variant_id
-      WHERE u.status IN ('QUEUED', 'PENDING', 'STARTED')
+      WHERE u.status IN ('QUEUED', 'PENDING', 'STARTED', 'ISSUE')
+        AND o.status != 'CANCELLED'
       ORDER BY u.created_at ASC, u.id ASC
     `);
+
+    const unitIds = res.rows.map(r => r.unit_id);
+    const optMap = new Map<string, string[]>();
+    if (unitIds.length > 0) {
+      const optRes = await this.pool.query<{ unit_id: string; name: string }>(
+        `SELECT uo.unit_id, mo.name
+         FROM order_unit_options uo
+         JOIN catalog_modifier_options mo ON mo.id = uo.option_id
+         WHERE uo.unit_id = ANY($1::text[])
+         ORDER BY mo.id ASC`,
+        [unitIds]
+      );
+      for (const row of optRes.rows) {
+        const list = optMap.get(row.unit_id) || [];
+        list.push(row.name);
+        optMap.set(row.unit_id, list);
+      }
+    }
 
     const items = res.rows.map(r => {
       let allowedActions: string[] = [];
       if (r.status === 'QUEUED' || r.status === 'PENDING') {
         allowedActions = ['START'];
-      } else if (r.status === 'STARTED') {
+      } else if (r.status === 'STARTED' || r.status === 'ISSUE') {
         allowedActions = ['READY', 'REMAKE'];
       }
       return {
         orderId: r.order_id,
         orderCode: r.order_id.replace(/^ord_/, 'T'),
+        orderVersion: r.order_version,
         unitId: r.unit_id,
         productName: r.product_name,
         variantName: r.variant_name,
-        optionNames: [],
+        optionNames: optMap.get(r.unit_id) || [],
         note: r.note,
         status: r.status === 'PENDING' ? 'QUEUED' : r.status,
         etaAt: null,

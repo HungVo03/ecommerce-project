@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import pgModule from 'pg';
 
 const directory = await mkdtemp(join(tmpdir(), 'ecommerce-a01-'));
-const pg = new EmbeddedPostgres({ databaseDir: join(directory, 'db'), user: 'postgres', password: 'test-local-only', port: 55439, persistent: true, autoRehydrateSymlinks: true, onLog: () => {} });
+const pg = new EmbeddedPostgres({ databaseDir: join(directory, 'db'), user: 'postgres', password: 'test-local-only', port: 55439, persistent: true, autoRehydrateSymlinks: true, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} });
 let api; let client; let started = false;
 try {
   await pg.initialise(); await pg.start(); started = true;
@@ -26,6 +26,10 @@ try {
   await client.query(await readFile(new URL('../../database/007-availability.sql', import.meta.url), 'utf8'));
   await client.query(await readFile(new URL('../../database/008-availability-scheduler.sql', import.meta.url), 'utf8'));
   await client.query(await readFile(new URL('../../database/009-promotions-rule-engine.sql', import.meta.url), 'utf8'));
+  await client.query(await readFile(new URL('../../database/010-performance-indexes.sql', import.meta.url), 'utf8'));
+  await client.query(await readFile(new URL('../../database/011-google-drive-media.sql', import.meta.url), 'utf8'));
+  await client.query(await readFile(new URL('../../database/012-account.sql', import.meta.url), 'utf8'));
+  await client.query(await readFile(new URL('../../database/013-role-management.sql', import.meta.url), 'utf8'));
   await assert.rejects(client.query("INSERT INTO ingredients(id,name,unit,on_hand) VALUES ('bad','Bad','ML',-1)"), error => error.code === '23514');
   await assert.rejects(client.query("INSERT INTO catalog_variants(id,product_id,name) VALUES ('bad','missing','Bad')"), error => error.code === '23503');
   await client.query("INSERT INTO idempotency_records(actor_scope,command_type,idempotency_key,request_hash) VALUES ('test','place','key','hash')");
@@ -34,7 +38,7 @@ try {
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
   const stored = [iv, cipher.getAuthTag(), encrypted].map(x => x.toString('base64')).join(':');
-  await client.query('INSERT INTO staff_members (id,username,display_name,password_hash,permissions,mfa_secret_encrypted) VALUES ($1,$2,$3,$4,$5,$6)', ['test-user','tester','Test',await hashPassword('test-password'),['pos.sell','staff.manage','settings.write','audit.read'],stored]);
+  await client.query('INSERT INTO \"Account\" (id,username,display_name,password_hash,permissions,mfa_secret_encrypted) VALUES ($1,$2,$3,$4,$5,$6)', ['test-user','tester','Test',await hashPassword('test-password'),['pos.sell','staff.manage','settings.write','audit.read'],stored]);
   await client.query("INSERT INTO store_settings(id,display_name,time_zone,pickup_enabled,delivery_enabled,hotline,delivery_fee_vnd,delivery_radius_km,overload_order_limit) VALUES ('store_test','Test','Asia/Ho_Chi_Minh',true,false,'0900000000',15000,5,30)");
   await client.query("INSERT INTO staff_roles(id,name,permissions) VALUES ('cashier','Cashier',ARRAY['pos.sell']), ('admin','Admin',ARRAY['admin.secret'])");
   api = spawn(process.execPath, ['dist/api.js'], { env: { ...process.env, DATABASE_URL: 'postgres://postgres:test-local-only@127.0.0.1:55439/postgres', MFA_ENCRYPTION_KEY: key.toString('hex'), STORE_ID: 'store_test', PORT: '55440' }, stdio: 'inherit' });
@@ -64,12 +68,12 @@ try {
   assert.equal(identityData.id,'test-user'); assert.deepEqual(identityData.permissions.sort(),['audit.read','pos.sell','settings.write','staff.manage']);
   assert.equal(identityData.storeId,'store_test'); assert.equal(identityData.csrfToken,data.csrfToken);
   const settingsUrl = 'http://127.0.0.1:55440/api/v1/settings/store';
-  const settings = {expectedVersion:1,displayName:'Shop',timeZone:'Asia/Ho_Chi_Minh',pickupEnabled:true,deliveryEnabled:true,hotline:'0900000000',deliveryFeeVnd:15000,deliveryRadiusKm:5,overloadOrderLimit:30,hours:[{dayOfWeek:1,opensAt:'08:00',closesAt:'21:00'}]};
+  const settings = {expectedVersion:1,displayName:'Shop',timeZone:'Asia/Ho_Chi_Minh',pickupEnabled:true,deliveryEnabled:true,hotline:'0900000000',deliveryFeeVnd:15000,deliveryRadiusKm:5,overloadOrderLimit:30,hours:[{dayOfWeek:1,opensAt:'08:00',closesAt:'21:00'}],customConfig:{address:'Test address',bankAccountNumber:'private'}};
   const saveSettings = (body,csrf=data.csrfToken) => fetch(settingsUrl,{method:'PUT',headers:{cookie:`staff_session=${token}`,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify(body)});
   assert.equal((await saveSettings(settings,'wrong')).status,403);
-  await client.query("UPDATE staff_members SET permissions=ARRAY['staff.manage','pos.sell'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['staff.manage','pos.sell'] WHERE id='test-user'");
   assert.equal((await saveSettings(settings)).status,403);
-  await client.query("UPDATE staff_members SET permissions=ARRAY['staff.manage','pos.sell','settings.write','audit.read'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['staff.manage','pos.sell','settings.write','audit.read'] WHERE id='test-user'");
   assert.equal((await saveSettings({...settings,hours:[{dayOfWeek:1,opensAt:'25:00',closesAt:'21:00'}]})).status,400);
   assert.equal((await saveSettings({...settings,deliveryFeeVnd:-1})).status,400);
   response = await saveSettings(settings); assert.equal(response.status,200); assert.equal((await response.json()).data.version,2);
@@ -79,10 +83,20 @@ try {
   assert.equal((await client.query("SELECT count(*)::int n FROM audit_entries WHERE action='settings.save'")).rows[0].n,2);
   const readSettings = () => fetch(settingsUrl,{headers:{cookie:`staff_session=${token}`}});
   assert.equal((await readSettings()).status,403);
-  await client.query("UPDATE staff_members SET permissions=array_append(permissions,'settings.read') WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=array_append(permissions,'settings.read') WHERE id='test-user'");
   response = await readSettings(); assert.equal(response.status,200); const loadedSettings = (await response.json()).data;
   assert.equal(loadedSettings.version,3); assert.equal(loadedSettings.deliveryFeeVnd,15000); assert.equal(loadedSettings.deliveryRadiusKm,5);
   assert.deepEqual(loadedSettings.hours,settings.hours);
+  response = await fetch('http://127.0.0.1:55440/api/v1/settings/public');
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const publicData = (await response.json()).data;
+  assert.equal(publicData.address, 'Test address');
+  assert.equal(publicData.hotline, settings.hotline);
+  assert.deepEqual(publicData.hours, settings.hours);
+  assert.equal(JSON.stringify(publicData).includes('private'), false);
+  // The subsequent order-flow tests must be independent of the time at which CI runs.
+  await client.query('UPDATE store_settings SET hours=$1 WHERE id=$2', [JSON.stringify(Array.from({length:7}, (_, dayOfWeek) => ({dayOfWeek, opensAt:'00:00', closesAt:'23:59'}))), 'store_test']);
   assert.equal((await fetch(settingsUrl)).status,401);
   const memberUrl = 'http://127.0.0.1:55440/api/v1/staff/members';
   const save = (body, csrf=data.csrfToken) => fetch(memberUrl, {method:'POST',headers:{cookie:`staff_session=${token}`,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -109,6 +123,26 @@ try {
   response = await membersGet('?limit=1'); assert.equal(response.status,200); const memberPage = (await response.json()).data;
   assert.ok(memberPage.nextCursor); response = await membersGet('?limit=1&cursor='+memberPage.nextCursor); assert.equal(response.status,200);
   assert.notEqual((await response.json()).data.items[0].id,memberPage.items[0].id);
+  // Custom roles & per-user permissions
+  const rolesUrl = 'http://127.0.0.1:55440/api/v1/staff/roles';
+  const roleCall = (method, body, path='', csrf=data.csrfToken) => fetch(rolesUrl+path, {method,headers:{cookie:`staff_session=${token}`,'x-csrf-token':csrf,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+  response = await fetch(rolesUrl,{headers:{cookie:`staff_session=${token}`}}); assert.equal(response.status,200);
+  const roleList = (await response.json()).data; assert.ok(roleList.catalog.length > 0); assert.ok(roleList.roles.some(r => r.id === 'cashier'));
+  const roleBody = {roleId:null,name:'Ca toi',description:'',permissions:['pos.sell'],expectedVersion:null};
+  assert.equal((await roleCall('POST',roleBody,'','wrong')).status,403);
+  assert.equal((await roleCall('POST',{...roleBody,permissions:['bad.perm']})).status,400);
+  assert.equal((await roleCall('POST',{...roleBody,permissions:['staff.manage','settings.write','audit.read','nope.nope']})).status,400);
+  response = await roleCall('POST',roleBody); assert.equal(response.status,200); const customRole = (await response.json()).data;
+  response = await roleCall('POST',{...roleBody,roleId:customRole.id,expectedVersion:1,name:'Ca toi 2'}); assert.equal(response.status,200);
+  assert.equal((await roleCall('POST',{...roleBody,roleId:customRole.id,expectedVersion:1})).status,409);
+  assert.equal((await roleCall('POST',{...roleBody,roleId:'admin',expectedVersion:1})).status,403);
+  await client.query("UPDATE staff_roles SET is_system=true WHERE id='cashier'");
+  assert.equal((await roleCall('DELETE',null,'/cashier')).status,403);
+  response = await save({...member,username:'custom-user',memberId:null,expectedVersion:null,roleIds:[customRole.id],permissions:['pos.sell']}); assert.equal(response.status,200); const customUser = (await response.json()).data;
+  assert.equal((await roleCall('DELETE',null,'/'+customRole.id)).status,409);
+  response = await save({...member,username:'custom-user',memberId:customUser.id,expectedVersion:1,roleIds:[]}); assert.equal(response.status,200);
+  assert.equal((await roleCall('DELETE',null,'/'+customRole.id)).status,200);
+  assert.equal((await client.query('SELECT permissions FROM "Account" WHERE id=$1',[customUser.id])).rows[0].permissions.join(),'pos.sell');
   assert.equal((await membersGet('?limit=0')).status,400);
   const auditUrl = 'http://127.0.0.1:55440/api/v1/audit-entries';
   const auditGet = query => fetch(auditUrl+query,{headers:{cookie:`staff_session=${token}`}});
@@ -121,13 +155,13 @@ try {
   assert.equal((await auditGet('?limit=0')).status,400);
   assert.equal((await auditGet('?dateFrom=not-a-date')).status,400);
   response = await auditGet('?dateFrom=2000-01-01T00%3A00%3A00Z&dateTo=2100-01-01T00%3A00%3A00Z&action=staff.save');
-  assert.equal(response.status,200); assert.equal((await response.json()).data.items.length,3);
+  assert.equal(response.status,200); assert.equal((await response.json()).data.items.length,5);
   await client.query("INSERT INTO catalog_categories(id,name) VALUES ('cat_1','Tea'),('cat_2','Coffee')");
   await client.query("INSERT INTO catalog_products(id,name,category_id,active) VALUES ('prd_1','Tea One','cat_1',true),('prd_2','Tea Two','cat_1',false),('prd_3','Coffee','cat_2',true)");
   const catalogUrl = 'http://127.0.0.1:55440/api/v1/catalog/admin/products';
   const catalogGet = query => fetch(catalogUrl+query,{headers:{cookie:`staff_session=${token}`}});
   assert.equal((await catalogGet('')).status,403);
-  await client.query("UPDATE staff_members SET permissions=array_append(permissions,'catalog.read') WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=array_append(permissions,'catalog.read') WHERE id='test-user'");
   response = await catalogGet('?categoryId=cat_1&active=false&q=Tea'); assert.equal(response.status,200);
   const catalog = (await response.json()).data; assert.equal(catalog.items.length,1); assert.equal(catalog.items[0].id,'prd_2'); assert.equal(catalog.categories.length,2);
   response = await catalogGet('?limit=1'); const catalogPage = (await response.json()).data;
@@ -138,7 +172,7 @@ try {
   const product = {productId:null,expectedVersion:null,name:'New Tea',slug:'new-tea',categoryId:'cat_1',active:true,imageId:null,variants:[{id:'v_new',name:'L',price:55000},{id:'v_small',name:'S',price:35000}]};
   const saveProduct = (body,csrf=data.csrfToken) => fetch(catalogUrl,{method:'POST',headers:{cookie:`staff_session=${token}`,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify(body)});
   assert.equal((await saveProduct(product)).status,403);
-  await client.query("UPDATE staff_members SET permissions=array_append(permissions,'catalog.write') WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=array_append(permissions,'catalog.write') WHERE id='test-user'");
   assert.equal((await saveProduct(product,'bad')).status,403);
   assert.equal((await saveProduct({...product,imageId:'missing'})).status,400);
   assert.equal((await saveProduct({...product,variants:[{id:'v_bad',name:'S',price:-1}]})).status,400);
@@ -218,7 +252,7 @@ try {
   assert.equal((await fetch(menuUrl + '/non-existent-tea')).status, 404);
 
   // A07: Attention dashboard tasks
-  await client.query("UPDATE staff_members SET permissions=ARRAY['payments.read', 'care.read', 'catalog.read', 'catalog.write'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['payments.read', 'care.read', 'catalog.read', 'catalog.write'] WHERE id='test-user'");
   await client.query("INSERT INTO payment_exceptions(id, kind, status) VALUES ('exc_1', 'UNKNOWN_TRANSACTION', 'PENDING')");
   const dashboardUrl = 'http://127.0.0.1:55440/api/v1/dashboard/tasks';
   response = await fetch(dashboardUrl, { headers: { cookie: `staff_session=${token}` } });
@@ -229,7 +263,7 @@ try {
   assert.equal((await fetch(dashboardUrl)).status, 401);
 
   // F01-F07: Fulfillment & Kitchen workflow
-  await client.query("UPDATE staff_members SET permissions=ARRAY['kitchen.read', 'kitchen.write', 'fulfillment.write', 'catalog.read', 'catalog.write'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['kitchen.read', 'kitchen.write', 'fulfillment.write', 'catalog.read', 'catalog.write'] WHERE id='test-user'");
   const queueUrl = 'http://127.0.0.1:55440/api/v1/fulfillment/preparation-queue';
   response = await fetch(queueUrl, { headers: { cookie: `staff_session=${token}` } });
   assert.equal(response.status, 200);
@@ -317,7 +351,7 @@ try {
   assert.equal(excData.orderVersion, 2);
 
   // I01-I07: Inventory & BOM workflow
-  await client.query("UPDATE staff_members SET permissions=ARRAY['inventory.read', 'inventory.write'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['inventory.read', 'inventory.write'] WHERE id='test-user'");
 
   // I06: saveSupplier
   const supplierUrl = 'http://127.0.0.1:55440/api/v1/inventory/suppliers';
@@ -395,7 +429,7 @@ try {
   assert.ok(stockData.movements.length >= 1);
 
   // M01-M11: Content & CMS workflow
-  await client.query("UPDATE staff_members SET permissions=ARRAY['cms.media.read', 'cms.media.write', 'cms.edit', 'cms.preview', 'cms.publish', 'cms.history'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['cms.media.read', 'cms.media.write', 'cms.edit', 'cms.preview', 'cms.publish', 'cms.history'] WHERE id='test-user'");
 
   // M01: initiateMediaUpload
   const uploadUrl = 'http://127.0.0.1:55440/api/v1/cms/media/uploads';
@@ -424,6 +458,32 @@ try {
   assert.equal(response.status, 200);
   const mediaList = (await response.json()).data;
   assert.ok(mediaList.items.some(m => m.mediaId === mediaId && m.status === 'READY'));
+
+  // Google Drive direct upload test
+  const driveUploadUrl = 'http://127.0.0.1:55440/api/v1/cms/media/upload-drive';
+  const dummyBase64 = Buffer.from('fake-drive-image-binary-data').toString('base64');
+  const driveUpRes = await fetch(driveUploadUrl, {
+    method: 'POST',
+    headers: { cookie: `staff_session=${token}`, 'x-csrf-token': data.csrfToken, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fileName: 'tra-sua-oolong-drive.webp',
+      contentType: 'image/webp',
+      base64Data: dummyBase64,
+      alt: 'Tra Sua Oolong Nuong',
+      source: 'Google Drive Direct Upload',
+    }),
+  });
+  assert.equal(driveUpRes.status, 201);
+  const driveUpData = (await driveUpRes.json()).data;
+  assert.ok(driveUpData.mediaId);
+  assert.ok(driveUpData.driveFileId);
+  assert.equal(driveUpData.status, 'READY');
+  assert.equal(driveUpData.publicUrl, `https://lh3.googleusercontent.com/d/${driveUpData.driveFileId}`);
+
+  // Verify stored directly in existing media_assets table
+  const dbCheck = await client.query('SELECT image_url, drive_file_id FROM media_assets WHERE id=$1', [driveUpData.mediaId]);
+  assert.equal(dbCheck.rows[0].image_url, driveUpData.publicUrl);
+  assert.equal(dbCheck.rows[0].drive_file_id, driveUpData.driveFileId);
 
   // M04: readHomeDraft
   const draftUrl = 'http://127.0.0.1:55440/api/v1/cms/home/draft';
@@ -500,7 +560,7 @@ try {
   assert.equal(rollData.publicationVersion, 2);
 
   // Q01-Q04: Pricing & Fulfillment options
-  await client.query("UPDATE staff_members SET permissions=ARRAY['pricing.manage', 'pos.sell'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['pricing.manage', 'pos.sell'] WHERE id='test-user'");
 
   // Q02: saveCouponRule
   const couponUrl = 'http://127.0.0.1:55440/api/v1/pricing/admin/coupons';
@@ -584,13 +644,31 @@ try {
 
   // Q01: createQuote
   const quoteUrl = 'http://127.0.0.1:55440/api/v1/quotes';
+  // Guest cannot use member coupon
+  const guestCouponRes = await fetch(quoteUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ cartId, cartVersion: 3, couponCode: 'TEA10', fulfillment: { kind: 'DELIVERY', zoneId: 'zone_1' } }),
+  });
+  assert.equal(guestCouponRes.status, 403);
+  assert.equal((await guestCouponRes.json()).error.code, 'COUPON_MEMBER_REQUIRED');
+
+  const quoteRequest = () => fetch(quoteUrl, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({cartId, cartVersion:3, fulfillment:{kind:'DELIVERY', zoneId:'zone_1'}})});
+  await client.query("UPDATE store_settings SET delivery_enabled=false WHERE id='store_test'");
+  let policyResponse = await quoteRequest();
+  assert.equal(policyResponse.status, 409);
+  assert.equal((await policyResponse.json()).error.code, 'FULFILLMENT_DISABLED');
+  await client.query("UPDATE store_settings SET delivery_enabled=true, delivery_fee_vnd=37000, custom_config=jsonb_set(custom_config, '{freeDeliveryThreshold}', '1') WHERE id='store_test'");
+  policyResponse = await quoteRequest();
+  assert.equal(policyResponse.status, 201);
+  assert.equal((await policyResponse.json()).data.totals.deliveryFee, 0);
+  await client.query("UPDATE store_settings SET delivery_fee_vnd=15000, custom_config=custom_config - 'freeDeliveryThreshold' WHERE id='store_test'");
   const quoteRes = await fetch(quoteUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       cartId,
       cartVersion: 3,
-      couponCode: 'TEA10',
       fulfillment: { kind: 'DELIVERY', zoneId: 'zone_1' },
     }),
   });
@@ -602,6 +680,16 @@ try {
 
   // O04: placeOrder
   const placeOrderUrl = 'http://127.0.0.1:55440/api/v1/orders';
+  const policyOrder = (key) => fetch(placeOrderUrl, {method:'POST', headers:{'content-type':'application/json','idempotency-key':key}, body:JSON.stringify({quoteId,quoteVersion:1,paymentMethod:'ONLINE'})});
+  await client.query("UPDATE store_settings SET hours='[]' WHERE id='store_test'");
+  policyResponse = await policyOrder('closed-policy-test');
+  assert.equal(policyResponse.status, 409);
+  assert.equal((await policyResponse.json()).error.code, 'STORE_CLOSED');
+  await client.query('UPDATE store_settings SET hours=$1, version=version+1 WHERE id=$2', [JSON.stringify(Array.from({length:7}, (_, dayOfWeek) => ({dayOfWeek, opensAt:'00:00', closesAt:'23:59'}))), 'store_test']);
+  policyResponse = await policyOrder('stale-policy-test');
+  assert.equal(policyResponse.status, 409);
+  assert.equal((await policyResponse.json()).error.code, 'QUOTE_EXPIRED');
+  await client.query("UPDATE store_settings SET version=version-1 WHERE id='store_test'");
   const placeRes = await fetch(placeOrderUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'idempotency-key': 'place-test-key-1' },
@@ -630,12 +718,12 @@ try {
   const guestRes = await fetch(guestSessUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ orderId: placedOrderId, accessToken: 'demo-token' }),
+    body: JSON.stringify({ orderId: placedOrderId, accessToken: placedData.guestAccessToken }),
   });
   assert.equal(guestRes.status, 200);
 
   // O06: readOrder
-  response = await fetch(`http://127.0.0.1:55440/api/v1/orders/${placedOrderId}`);
+  response = await fetch(`http://127.0.0.1:55440/api/v1/orders/${placedOrderId}`, { headers: { 'x-guest-order-token': placedData.guestAccessToken } });
   assert.equal(response.status, 200);
   const readOrd = (await response.json()).data;
   assert.equal(readOrd.orderId, placedOrderId);
@@ -712,7 +800,7 @@ try {
   assert.equal((await p03Res.json()).data.received, true);
 
   // P04: listPaymentExceptions
-  await client.query("UPDATE staff_members SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read'] WHERE id='test-user'");
   await client.query("INSERT INTO payment_exceptions(id, kind, status, version) VALUES ('exc_p04', 'WEBHOOK_FAILURE', 'OPEN', 1)");
   const p04Res = await fetch('http://127.0.0.1:55440/api/v1/payments/exceptions', {
     headers: { cookie: `staff_session=${token}` },
@@ -747,7 +835,7 @@ try {
   const posLineResponse = await fetch(addLineUrl, { method: 'POST', headers: { 'x-cart-id': posCart.id, 'content-type': 'application/json' }, body: JSON.stringify({ expectedVersion: posCart.version, productId: createdProduct.id, variantId: 'v_new', quantity: 1 }) });
   assert.equal(posLineResponse.status, 201);
   const posLine = (await posLineResponse.json()).data;
-  const posQuoteResponse = await fetch(quoteUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cartId: posCart.id, cartVersion: posLine.version, fulfillment: { kind: 'PICKUP' } }) });
+  const posQuoteResponse = await fetch(quoteUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cartId: posCart.id, cartVersion: posLine.version, channel: 'POS', fulfillment: { kind: 'PICKUP' } }) });
   assert.equal(posQuoteResponse.status, 201);
   const posQuote = (await posQuoteResponse.json()).data;
   const posOrderBody = JSON.stringify({ quoteId: posQuote.id, quoteVersion: posQuote.version, channel: 'POS', paymentMethod: 'CASH' });
@@ -862,7 +950,7 @@ try {
   assert.equal(p14Data.status, 'UNKNOWN');
 
   // R01-R09 & S01: Reporting and Streams
-  await client.query("UPDATE staff_members SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read','reports.analytics','reports.finance','reports.inventory','reports.customers','reports.care','reports.export'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read','reports.analytics','reports.finance','reports.inventory','reports.customers','reports.care','reports.export'] WHERE id='test-user'");
 
   // R01: collectClientEvent
   const r01Res = await fetch('http://127.0.0.1:55440/api/v1/analytics/events', {
@@ -963,7 +1051,7 @@ try {
   assert.ok(s01Text.includes('SNAPSHOT_CHANGED'));
 
   // U01-U13: Customers, Privacy & CSKH
-  await client.query("UPDATE staff_members SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read','reports.analytics','reports.finance','reports.inventory','reports.customers','reports.care','reports.export','crm.read','crm.identity.manage','privacy.read','privacy.manage','care.read','care.write'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions = ARRAY['pos.sell','staff.manage','settings.write','audit.read','payments.read','reports.analytics','reports.finance','reports.inventory','reports.customers','reports.care','reports.export','crm.read','crm.identity.manage','privacy.read','privacy.manage','care.read','care.write'] WHERE id='test-user'");
 
   // Seed customer test data
   await client.query("INSERT INTO customers(id, display_name, status, version) VALUES ('cus_test_1', 'Customer One', 'ACTIVE', 1), ('cus_test_2', 'Customer Two', 'ACTIVE', 1)");
@@ -1115,13 +1203,13 @@ try {
   const u13Data = (await u13Res.json()).data;
   assert.ok(Array.isArray(u13Data.items));
   assert.ok(u13Data.items.some(r => r.requestId === u06Data.requestId));
-  await client.query("UPDATE staff_members SET permissions=ARRAY['staff.manage'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['staff.manage'] WHERE id='test-user'");
   assert.equal((await auditGet('')).status,403);
-  await client.query("UPDATE staff_members SET permissions=ARRAY['pos.sell'] WHERE id='test-user'");
+  await client.query("UPDATE \"Account\" SET permissions=ARRAY['pos.sell'] WHERE id='test-user'");
   assert.equal((await membersGet('')).status,403);
-  await client.query('UPDATE staff_members SET active=false WHERE id=$1', ['test-user']);
+  await client.query('UPDATE \"Account\" SET active=false WHERE id=$1', ['test-user']);
   assert.equal((await identity()).status, 401);
-  await client.query('UPDATE staff_members SET active=true WHERE id=$1', ['test-user']);
+  await client.query('UPDATE \"Account\" SET active=true WHERE id=$1', ['test-user']);
   await client.query("UPDATE staff_sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1", [tokenHash]);
   assert.equal((await identity()).status, 401);
   await client.query("UPDATE staff_sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1", [tokenHash]);
@@ -1138,7 +1226,7 @@ try {
   response = await post({mfaChallengeId:challenge.challengeId,mfaCode:authenticator.generate(secret)}); assert.equal(response.status, 401);
   assert.equal((await client.query('SELECT count(*)::int AS n FROM staff_sessions')).rows[0].n, 0);
   response = await post({username:'tester',password:'test-password'}); const nextChallenge = (await response.json()).data.challengeId;
-  await client.query('UPDATE staff_members SET last_totp_step=$1 WHERE id=$2', [String(Math.floor(Date.now() / 30000)), 'test-user']);
+  await client.query('UPDATE \"Account\" SET last_totp_step=$1 WHERE id=$2', [String(Math.floor(Date.now() / 30000)), 'test-user']);
   response = await post({mfaChallengeId:nextChallenge,mfaCode:authenticator.generate(secret)}); assert.equal(response.status, 401, 'TOTP cannot be reused with another challenge');
   await client.query("UPDATE staff_mfa_challenges SET expires_at=now()-interval '1 second' WHERE id_hash=$1", [createHash('sha256').update(nextChallenge).digest('hex')]);
   response = await post({mfaChallengeId:nextChallenge,mfaCode:authenticator.generate(secret)}); assert.equal(response.status, 401, 'expired challenge is rejected');

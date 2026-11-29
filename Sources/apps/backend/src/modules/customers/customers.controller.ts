@@ -7,6 +7,8 @@ export class CustomersController {
   constructor(private readonly service: CustomersService) {}
 
   private extractToken(request: Request): string {
+    const auth = request.header('Authorization');
+    if (auth && auth.startsWith('Bearer ')) return auth.slice(7).trim();
     const cookies = (request.headers.cookie ?? '')
       .split(';')
       .map(x => x.trim())
@@ -38,17 +40,22 @@ export class CustomersController {
     const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.' } });
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
     const b = body as Record<string, unknown>;
-    if (!b.command || !b.sourceCustomerId || !b.targetCustomerId) throw invalid();
+    const command = b.command ? String(b.command).toUpperCase() : '';
+    if (!command || !b.sourceCustomerId) throw invalid();
+    if (command === 'MERGE' && !b.targetCustomerId) throw invalid();
 
     const token = this.extractToken(request);
     const csrf = request.header('X-CSRF-Token') ?? '';
     const data = await this.service.changeCustomerIdentity(token, csrf, {
-      command: String(b.command),
+      command,
       sourceCustomerId: String(b.sourceCustomerId),
-      targetCustomerId: String(b.targetCustomerId),
+      targetCustomerId: b.targetCustomerId ? String(b.targetCustomerId) : '',
       expectedSourceVersion: Number(b.expectedSourceVersion ?? 1),
       expectedTargetVersion: Number(b.expectedTargetVersion ?? 1),
       reason: String(b.reason ?? ''),
+      identityIds: Array.isArray(b.identityIds) ? b.identityIds.map(String) : undefined,
+      orderIds: Array.isArray(b.orderIds) ? b.orderIds.map(String) : undefined,
+      displayName: b.displayName ? String(b.displayName) : undefined,
     });
     return { data };
   }
@@ -148,6 +155,30 @@ export class CustomersController {
     return { data };
   }
 
+  /** Create a new care case manually. */
+  @Post('care/cases')
+  @HttpCode(201)
+  async createCareCase(@Body() body: unknown, @Req() request: Request): Promise<object> {
+    const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.' } });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
+    const b = body as Record<string, unknown>;
+    if (typeof b.issue !== 'string' || !b.issue.trim()) throw invalid();
+
+    const token = this.extractToken(request);
+    const csrf = request.header('X-CSRF-Token') ?? '';
+    const data = await this.service.createCareCase(token, csrf, {
+      customerName: b.customerName ? String(b.customerName) : undefined,
+      phone: b.phone ? String(b.phone) : undefined,
+      orderCode: b.orderCode ? String(b.orderCode) : undefined,
+      orderId: b.orderId ? String(b.orderId) : undefined,
+      customerId: b.customerId ? String(b.customerId) : undefined,
+      stars: typeof b.stars === 'number' ? b.stars : Number(b.stars ?? 3),
+      priority: b.priority ? String(b.priority) : undefined,
+      issue: String(b.issue),
+    });
+    return { data };
+  }
+
   /** U10: Update care case. */
   @Post('care/cases/:caseId/commands')
   @HttpCode(200)
@@ -168,6 +199,7 @@ export class CustomersController {
       expectedVersion: Number(b.expectedVersion),
       assigneeId: b.assigneeId ? String(b.assigneeId) : undefined,
       note: b.note ? String(b.note) : undefined,
+      voucherCode: b.voucherCode ? String(b.voucherCode) : undefined,
     });
     return { data };
   }

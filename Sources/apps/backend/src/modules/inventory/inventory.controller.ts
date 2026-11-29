@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { InventoryService } from './inventory.service';
 
@@ -59,6 +59,45 @@ export class InventoryController {
         unit: b.unit as string,
         lowStockThreshold: String(b.lowStockThreshold ?? '0'),
         supplierId: (b.supplierId as string) ?? null,
+        active: b.active === undefined ? undefined : Boolean(b.active),
+      },
+      String(response.getHeader('X-Request-Id')),
+      request.ip
+    );
+    return { data };
+  }
+
+  /** I07-all: Lists all BOM recipe versions across variants. */
+  @Get('recipes')
+  async listAllRecipes(@Req() request: Request): Promise<object> {
+    const token = this.extractToken(request);
+    const data = await this.service.listAllRecipes(token);
+    return { data };
+  }
+
+  /** I03-update: Updates an existing BOM recipe version in-place. */
+  @Put('recipes/:recipeId')
+  @HttpCode(200)
+  async updateRecipeVersion(
+    @Param('recipeId') recipeId: string,
+    @Body() body: unknown,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<object> {
+    const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.' } });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
+    const b = body as Record<string, unknown>;
+    if (!Array.isArray(b.baseIngredients)) throw invalid();
+
+    const token = this.extractToken(request);
+    const data = await this.service.updateRecipeVersion(
+      token,
+      request.header('X-CSRF-Token') ?? '',
+      recipeId,
+      {
+        effectiveAt: (b.effectiveAt as string) || new Date().toISOString(),
+        baseIngredients: (b.baseIngredients as { ingredientId: string; quantity: string }[]),
+        modifierDeltas: (b.modifierDeltas as { optionId: string; ingredients: { ingredientId: string; quantity: string }[] }[]) || [],
       },
       String(response.getHeader('X-Request-Id')),
       request.ip
@@ -86,6 +125,7 @@ export class InventoryController {
       {
         variantId: b.variantId as string,
         expectedActiveVersion: Number(b.expectedActiveVersion ?? 1),
+        updateRecipeId: typeof b.updateRecipeId === 'string' ? b.updateRecipeId : undefined,
         effectiveAt: (b.effectiveAt as string) || new Date().toISOString(),
         baseIngredients: (b.baseIngredients as { ingredientId: string; quantity: string }[]),
         modifierDeltas: (b.modifierDeltas as { optionId: string; ingredients: { ingredientId: string; quantity: string }[] }[]) || [],

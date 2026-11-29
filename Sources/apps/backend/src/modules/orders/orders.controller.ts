@@ -36,6 +36,16 @@ export class OrdersController {
     return { data };
   }
 
+  /** Attaches the authenticated customer or a staff-selected member to the cart. */
+  @Post('cart/member') @HttpCode(200)
+  async attachMember(@Body() body: unknown, @Req() request: Request): Promise<object> {
+    const cartId = this.extractCartId(request);
+    if (!cartId || !body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException();
+    const b = body as Record<string, unknown>;
+    if (!Number.isSafeInteger(b.expectedVersion) || (b.phone !== undefined && (typeof b.phone !== 'string' || !/^0[0-9]{9}$/.test(b.phone)))) throw new BadRequestException();
+    return { data: await this.service.attachMember(cartId, Number(b.expectedVersion), this.extractToken(request), request.header('X-CSRF-Token') ?? '', b.phone as string | undefined) };
+  }
+
   /** O02: Add item to cart. */
   @Post(['cart/lines', 'orders/cart/lines'])
   @HttpCode(201)
@@ -145,8 +155,13 @@ export class OrdersController {
 
   /** O06: View order details. */
   @Get('orders/:orderId')
-  async getOrder(@Param('orderId') orderId: string): Promise<object> {
-    const data = await this.service.readOrder(orderId);
+  async getOrder(@Param('orderId') orderId: string, @Req() request: Request): Promise<object> {
+    const token = this.extractToken(request);
+    const guestToken =
+      request.header('X-Guest-Order-Token') ||
+      (typeof request.query.accessToken === 'string' ? request.query.accessToken : '') ||
+      '';
+    const data = await this.service.readOrder(orderId, { token, guestToken });
     return { data };
   }
 
@@ -154,8 +169,9 @@ export class OrdersController {
   @Post('orders/:orderId/edit-quotes')
   @HttpCode(200)
   async createEditQuote(@Param('orderId') orderId: string, @Body() body: unknown): Promise<object> {
-    const b = body as Record<string, unknown>;
-    const data = await this.service.createOrderEditQuote(orderId, Number(b?.expectedVersion ?? 1));
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const items = Array.isArray(b.items) ? (b.items as any[]) : undefined;
+    const data = await this.service.createOrderEditQuote(orderId, Number(b?.expectedVersion ?? 1), items);
     return { data };
   }
 

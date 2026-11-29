@@ -1,12 +1,23 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
+import { getDatabasePool } from '../../platform/database';
 
 @Injectable()
 export class PaymentsRepository implements OnModuleDestroy {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  private readonly pool = getDatabasePool();
+  private receiptColumnsReady = false;
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
+  async onModuleDestroy(): Promise<void> {}
+
+  /** Ensures payment_receipts has tendered_amount and change_amount columns. */
+  async ensureReceiptColumns(): Promise<void> {
+    if (this.receiptColumnsReady) return;
+    await this.pool.query(
+      `ALTER TABLE payment_receipts
+       ADD COLUMN IF NOT EXISTS tendered_amount bigint,
+       ADD COLUMN IF NOT EXISTS change_amount bigint`
+    );
+    this.receiptColumnsReady = true;
   }
 
   async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -64,10 +75,28 @@ export class PaymentsRepository implements OnModuleDestroy {
       status: string;
       opening_amount_vnd: string;
       collected_amount_vnd: string;
+      refunded_amount_vnd: string;
       version: number;
     }>(
       `SELECT s.id, s.status, s.opening_amount_vnd::text, s.version,
-              COALESCE((SELECT SUM(c.amount_vnd) FROM cash_collections c WHERE c.shift_id = s.id), 0)::text AS collected_amount_vnd
+              COALESCE((
+                SELECT SUM(c.amount_vnd)
+                FROM cash_collections c
+                WHERE c.shift_id = s.id AND c.method = 'CASH'
+              ), 0)::text AS collected_amount_vnd,
+              COALESCE((
+                SELECT SUM(r.amount_vnd)
+                FROM refunds r
+                WHERE r.status NOT IN ('FAILED', 'REJECTED', 'CANCELLED')
+                  AND r.payment_attempt_id IS NULL
+                  AND r.created_at >= s.opened_at
+                  AND (s.closed_at IS NULL OR r.created_at <= s.closed_at)
+                  AND EXISTS (
+                    SELECT 1 FROM cash_collections cc
+                    WHERE cc.order_id = r.order_id
+                      AND cc.method = 'CASH'
+                  )
+              ), 0)::text AS refunded_amount_vnd
        FROM cash_shifts s
        WHERE ($1::text IS NULL OR s.status = $1)
          AND ($2::text IS NULL OR s.id > $2)
@@ -79,13 +108,15 @@ export class PaymentsRepository implements OnModuleDestroy {
     return {
       items: page.map(s => {
         const openAmt = parseInt(s.opening_amount_vnd, 10);
+        const collectedAmt = Number(s.collected_amount_vnd);
+        const refundedAmt = Number(s.refunded_amount_vnd);
         return {
           shiftId: s.id,
           status: s.status,
           openingAmount: openAmt,
-          collectedAmount: Number(s.collected_amount_vnd),
-          refundedAmount: 0,
-          expectedAmount: openAmt + Number(s.collected_amount_vnd),
+          collectedAmount: collectedAmt,
+          refundedAmount: refundedAmt,
+          expectedAmount: openAmt + collectedAmt - refundedAmt,
           version: s.version,
         };
       }),

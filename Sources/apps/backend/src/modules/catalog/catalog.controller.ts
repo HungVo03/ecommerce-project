@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import { CatalogService } from './catalog.service';
 import { ProductInput, SaveProductWorkflow } from '../../workflows/save-product.workflow';
 import { ModifierInput, SaveModifiersWorkflow } from '../../workflows/save-modifiers.workflow';
@@ -29,7 +30,7 @@ export class CatalogController {
     const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Lệnh không hợp lệ.' } });
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
     const b = body as Record<string, unknown>;
-    const key = request.header('Idempotency-Key') ?? 'avail_' + (b.targetId || Date.now());
+    const key = request.header('Idempotency-Key') || ('avail_' + randomBytes(8).toString('hex'));
     if (Object.keys(b).sort().join(',') !== 'command,expectedVersion,reason,resumeAt,targetId,targetType' ||
       !(b.command === 'SUSPEND' || b.command === 'RESUME') ||
       !(b.targetType === 'PRODUCT' || b.targetType === 'VARIANT' || b.targetType === 'OPTION') ||
@@ -39,7 +40,9 @@ export class CatalogController {
       !(b.resumeAt === null || typeof b.resumeAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(b.resumeAt) && Number.isFinite(Date.parse(b.resumeAt))) ||
       (b.command === 'RESUME' && b.resumeAt !== null)) throw invalid();
     const token = this.extractToken(request);
-    return { data: await this.availability.execute(token, request.header('X-CSRF-Token') ?? '', key, b as unknown as AvailabilityInput, String(response.getHeader('X-Request-Id')), request.ip) };
+    const data = await this.availability.execute(token, request.header('X-CSRF-Token') ?? '', key, b as unknown as AvailabilityInput, String(response.getHeader('X-Request-Id')), request.ip);
+    this.service.invalidateMenuCache();
+    return { data };
   }
 
   /** C03: Validates groups, selection bounds, defaults and option surcharges. */
@@ -76,6 +79,7 @@ export class CatalogController {
     }
     const token = this.extractToken(request);
     const data = await this.saveModifiers.execute(token, request.header('X-CSRF-Token') ?? '', productId, b as unknown as ModifierInput, String(response.getHeader('X-Request-Id')), request.ip);
+    this.service.invalidateMenuCache();
     return { data };
   }
 
@@ -85,13 +89,16 @@ export class CatalogController {
     const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.' } });
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
     const b = body as Record<string, unknown>;
-    if (Object.keys(b).sort().join(',') !== 'active,categoryId,expectedVersion,imageId,name,productId,slug,variants' ||
+    const keysStr = Object.keys(b).sort().join(',');
+    if ((keysStr !== 'active,categoryId,expectedVersion,imageId,name,productId,slug,variants' &&
+         keysStr !== 'active,categoryId,expectedVersion,imageId,imageUrl,name,productId,slug,variants') ||
       !(b.productId === null || typeof b.productId === 'string' && b.productId.length > 0 && b.productId.length <= 100) ||
       !(b.productId === null ? b.expectedVersion === null : Number.isSafeInteger(b.expectedVersion) && Number(b.expectedVersion) > 0) ||
       typeof b.name !== 'string' || !b.name.trim() || b.name.length > 200 ||
       typeof b.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(b.slug) || b.slug.length > 200 ||
       typeof b.categoryId !== 'string' || !b.categoryId || b.categoryId.length > 100 ||
       typeof b.active !== 'boolean' || !(b.imageId === null || typeof b.imageId === 'string' && !!b.imageId && b.imageId.length <= 100) ||
+      (b.imageUrl !== undefined && b.imageUrl !== null && (typeof b.imageUrl !== 'string' || b.imageUrl.length > 2000)) ||
       !Array.isArray(b.variants) || b.variants.length < 1 || b.variants.length > 100) throw invalid();
     const ids = new Set<string>();
     for (const variant of b.variants) {
@@ -104,6 +111,7 @@ export class CatalogController {
     }
     const token = this.extractToken(request);
     const data = await this.saveProduct.execute(token, request.header('X-CSRF-Token') ?? '', b as unknown as ProductInput, String(response.getHeader('X-Request-Id')), request.ip);
+    this.service.invalidateMenuCache();
     return { data };
   }
 
@@ -150,6 +158,7 @@ export class CatalogController {
       String(response.getHeader('X-Request-Id')),
       request.ip
     );
+    this.service.invalidateMenuCache();
     return { data };
   }
 }

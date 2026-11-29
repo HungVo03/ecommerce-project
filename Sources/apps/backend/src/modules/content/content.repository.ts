@@ -1,13 +1,12 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
+import { getDatabasePool } from '../../platform/database';
 
 @Injectable()
 export class ContentRepository implements OnModuleDestroy {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  private readonly pool = getDatabasePool();
 
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
-  }
+  async onModuleDestroy(): Promise<void> {}
 
   async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
@@ -31,8 +30,10 @@ export class ContentRepository implements OnModuleDestroy {
       status: string;
       alt: string;
       file_name: string;
+      image_url: string | null;
+      drive_file_id: string | null;
     }>(
-      `SELECT id, status, alt, file_name
+      `SELECT id, status, alt, file_name, image_url, drive_file_id
        FROM media_assets
        WHERE ($1::text IS NULL OR strpos(lower(file_name), lower($1)) > 0 OR strpos(lower(alt), lower($1)) > 0)
          AND ($2::text IS NULL OR status = $2)
@@ -47,7 +48,9 @@ export class ContentRepository implements OnModuleDestroy {
         mediaId: r.id,
         status: r.status,
         alt: r.alt,
-        url: r.status === 'READY' ? `/api/v1/media/${r.id}` : null,
+        fileName: r.file_name,
+        driveFileId: r.drive_file_id,
+        url: r.image_url || (r.status === 'READY' ? `/api/v1/media/${r.id}` : null),
       })),
       nextCursor: res.rows.length > filters.limit ? page[page.length - 1].id : null,
     };
@@ -77,7 +80,7 @@ export class ContentRepository implements OnModuleDestroy {
       },
     ];
     await this.pool.query(
-      'INSERT INTO home_drafts(id, version, sections) VALUES($1, 1, $2)',
+      'INSERT INTO home_drafts(id, version, sections) VALUES($1, 1, $2) ON CONFLICT (id) DO NOTHING',
       ['draft_1', JSON.stringify(defaultSections)]
     );
     return {
@@ -85,6 +88,14 @@ export class ContentRepository implements OnModuleDestroy {
       version: 1,
       sections: defaultSections,
     };
+  }
+
+  /** M07: Reads the latest publication id and version for cache freshness checks. */
+  async readLatestPublicationVersion(): Promise<{ id: string; version: number } | null> {
+    const res = await this.pool.query<{ id: string; version: number }>(
+      'SELECT id, version FROM home_publications ORDER BY version DESC LIMIT 1'
+    );
+    return res.rows[0] ?? null;
   }
 
   /** M07: Reads current published home page sections. */

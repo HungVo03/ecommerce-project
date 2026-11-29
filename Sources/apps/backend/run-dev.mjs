@@ -1,6 +1,6 @@
 import EmbeddedPostgres from 'embedded-postgres';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes, createCipheriv, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -36,9 +36,15 @@ console.log('🍃 VÉRITÉ Swiss Modern Luxury E-Commerce Backend 🍃');
 console.log('----------------------------------------------------');
 console.log('⚡ Initializing embedded PostgreSQL instance...');
 
-const directory = await mkdtemp(join(tmpdir(), 'verite-dev-db-'));
+const directory = join(backendDir, '.dev-pg-data');
+const dbDir = join(directory, 'db');
+await mkdir(directory, { recursive: true });
+const isInitialized = existsSync(join(dbDir, 'PG_VERSION'));
+if (isInitialized && existsSync(join(dbDir, 'postmaster.pid'))) {
+  await rm(join(dbDir, 'postmaster.pid'), { force: true });
+}
 const pg = new EmbeddedPostgres({
-  databaseDir: join(directory, 'db'),
+  databaseDir: dbDir,
   user: 'postgres',
   password: 'test-local-only',
   port: 55432,
@@ -61,30 +67,118 @@ async function cleanup() {
 
 process.on('SIGINT', cleanup);
 process.on('SIGTERM', cleanup);
+process.on('uncaughtException', (err) => {
+  console.error('⚠️ Uncaught Exception in run-dev:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('⚠️ Unhandled Rejection in run-dev:', reason);
+});
+
+  const key = Buffer.from('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'hex');
+
+  async function seedCareDemoData(dbClient) {
+    const custCheck = await dbClient.query(`SELECT id FROM customers WHERE id = 'cust_seed_01'`);
+    const custSeedId = custCheck.rows[0]?.id ?? null;
+
+    const existingCases = (await dbClient.query(`SELECT count(*)::int AS n FROM care_cases`)).rows[0]?.n ?? 0;
+    if (existingCases === 0) {
+      const cskhAcc = await dbClient.query(`SELECT id FROM "Account" WHERE id = '1000000005'`);
+      const cskhAccountId = cskhAcc.rows[0]?.id ?? null;
+      const mgrAcc = await dbClient.query(`SELECT id FROM "Account" WHERE id = '1000000002'`);
+      const managerAccountId = mgrAcc.rows[0]?.id ?? null;
+
+      await dbClient.query(
+        `INSERT INTO care_cases (id, order_id, customer_id, status, priority, assignee_id, due_at, version, created_at) VALUES
+          ('case_101', NULL, $1, 'OPEN', 'HIGH', NULL, now() + interval '24 hours', 1, now() - interval '30 minutes'),
+          ('case_104', NULL, NULL, 'OPEN', 'HIGH', $2, now() + interval '20 hours', 1, now() - interval '1 hour'),
+          ('case_103', NULL, NULL, 'IN_PROGRESS', 'MEDIUM', $3, now() + interval '18 hours', 2, now() - interval '2 hours'),
+          ('case_102', NULL, NULL, 'CLOSED', 'LOW', $3, now() + interval '48 hours', 3, now() - interval '1 day')
+         ON CONFLICT (id) DO NOTHING`,
+        [custSeedId, managerAccountId, cskhAccountId]
+      );
+
+      await dbClient.query(
+        `INSERT INTO care_case_messages (id, case_id, actor_id, visibility, body, created_at) VALUES
+          ('msg_seed_101_meta', 'case_101', NULL, 'META', '{"customerName":"Hoàng Long","phone":"0901234567","orderCode":"VRT-8812","stars":2}', now() - interval '30 minutes'),
+          ('msg_seed_101_pub', 'case_101', NULL, 'PUBLIC', 'Trà Ô Long Sen Vàng giao đến bị đổ ra túi do nắp ly ép chưa kín viền, đá tan gần hết làm nhạt vị nguyên bản của trà Shan Tuyết.', now() - interval '29 minutes'),
+          ('msg_seed_104_meta', 'case_104', NULL, 'META', '{"customerName":"Lê Thị Hương Trà","phone":"0934567112","orderCode":"VRT-8755","stars":1}', now() - interval '1 hour'),
+          ('msg_seed_104_pub', 'case_104', NULL, 'PUBLIC', 'Khách yêu cầu 0% đường vì lý do sức khỏe kiêng ngọt, tuy nhiên Barista pha nhầm công thức chuẩn 100% đường.', now() - interval '59 minutes'),
+          ('msg_seed_103_meta', 'case_103', NULL, 'META', '{"customerName":"Trần Quốc Tuấn","phone":"0912348899","orderCode":"VRT-8790","stars":3}', now() - interval '2 hours'),
+          ('msg_seed_103_pub', 'case_103', NULL, 'PUBLIC', 'Giao trễ 25 phút so với thời gian hẹn trên hệ thống. Chất lượng đồ uống vẫn đạt chuẩn nhưng khách bị lỡ giờ tiếp khách.', now() - interval '119 minutes'),
+          ('msg_seed_103_int', 'case_103', $1, 'INTERNAL', 'Đang liên hệ bên đối tác giao vận Ahamove để xác minh lý do ùn tắc và gọi xin lỗi khách.', now() - interval '115 minutes'),
+          ('msg_seed_102_meta', 'case_102', NULL, 'META', '{"customerName":"Nguyễn Mai Anh","phone":"0988776655","orderCode":"VRT-8805","stars":5,"voucherCode":"VRT-THANKS"}', now() - interval '1 day'),
+          ('msg_seed_102_pub', 'case_102', NULL, 'PUBLIC', 'Khách hàng khen ngợi hương vị kem sen tuyết bùi ngậy và mùi hương trà đậm đà tao nhã.', now() - interval '23 hours'),
+          ('msg_seed_102_int', 'case_102', $1, 'INTERNAL', 'Đã gửi thư cảm ơn tri ân từ Trưởng Barista và tặng mã voucher VRT-THANKS giảm 10%.', now() - interval '22 hours')
+         ON CONFLICT (id) DO NOTHING`,
+        [cskhAccountId]
+      );
+    }
+
+    const existingPrivacy = (await dbClient.query(`SELECT count(*)::int AS n FROM privacy_requests`)).rows[0]?.n ?? 0;
+    if (existingPrivacy === 0) {
+      await dbClient.query(
+        `INSERT INTO privacy_requests (id, customer_id, request_type, status, encrypted_contact, version, created_at, updated_at) VALUES
+          ('prv_101', $1, 'DATA_EXPORT', 'COMPLETED', '0901234567 / long.hoang@verite.vn', 2, now() - interval '1 day', now() - interval '22 hours'),
+          ('prv_102', NULL, 'DELETE', 'PROCESSING', '0977889900 / dat.nv@agency.vn', 1, now() - interval '4 hours', now() - interval '4 hours'),
+          ('prv_103', NULL, 'RECTIFY', 'PROCESSING', '0934567112', 1, now() - interval '2 hours', now() - interval '2 hours')
+         ON CONFLICT (id) DO NOTHING`,
+        [custSeedId]
+      );
+    }
+  }
 
 try {
-  await pg.initialise();
+  if (!isInitialized) {
+    await pg.initialise();
+  }
   await pg.start();
-  console.log('✓ Embedded PostgreSQL is running on port 55432');
+  console.log(`✓ Embedded PostgreSQL is running on port 55432 (${isInitialized ? 'existing data' : 'fresh init'})`);
 
-  const client = pg.getPgClient();
-  await client.connect();
-  await client.query("SET client_encoding TO 'UTF8';");
+  if (isInitialized) {
+    // Nâng cấp DB cũ: 013 và 014 là migration idempotent cho phân quyền & bảng Account.
+    const upgrade = pg.getPgClient();
+    await upgrade.connect();
+    try {
+      await upgrade.query("SET client_encoding TO 'UTF8';");
+      await upgrade.query(await readFile(new URL('../../database/013-role-management.sql', import.meta.url), 'utf8'));
+      const hasCustCol = (await upgrade.query(`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'Account' AND column_name = 'customer_id') AS ok`)).rows[0]?.ok;
+      if (hasCustCol) {
+        await upgrade.query(await readFile(new URL('../../database/014-account-password-drop-role.sql', import.meta.url), 'utf8'));
+      }
+      await upgrade.query(await readFile(new URL('../../database/015-account-10digit-id-drop-customer-id.sql', import.meta.url), 'utf8'));
+      await upgrade.query(await readFile(new URL('../../database/016-role-admin-full-permissions.sql', import.meta.url), 'utf8'));
+      await seedCareDemoData(upgrade);
+    } finally {
+      await upgrade.end();
+    }
+  }
 
-  console.log('📦 Applying database schemas (001 - 008)...');
-  await client.query(await readFile(new URL('../../database/001-access.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/002-staff-management.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/003-store-settings.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/004-audit-ip.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/005-catalog.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/006-p0-core.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/007-availability.sql', import.meta.url), 'utf8'));
-  await client.query(await readFile(new URL('../../database/008-availability-scheduler.sql', import.meta.url), 'utf8'));
-  console.log('✓ Schemas applied successfully');
+  if (!isInitialized) {
+    const client = pg.getPgClient();
+    await client.connect();
+    await client.query("SET client_encoding TO 'UTF8';");
 
-  // Encryption setup
-  const key = Buffer.from('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'hex');
-  const iv = randomBytes(12);
+    console.log('📦 Applying database schemas (001 - 012)...');
+    await client.query(await readFile(new URL('../../database/001-access.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/002-staff-management.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/003-store-settings.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/004-audit-ip.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/005-catalog.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/006-p0-core.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/007-availability.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/008-availability-scheduler.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/009-promotions-rule-engine.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/010-performance-indexes.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/011-google-drive-media.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/012-account.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/013-role-management.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/014-account-password-drop-role.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/015-account-10digit-id-drop-customer-id.sql', import.meta.url), 'utf8'));
+    await client.query(await readFile(new URL('../../database/016-role-admin-full-permissions.sql', import.meta.url), 'utf8'));
+    console.log('✓ Schemas applied successfully');
+
+    // Encryption setup
+    const iv = randomBytes(12);
   const secret = authenticator.generateSecret();
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
@@ -103,36 +197,80 @@ try {
   // Staff & Customer Roles
   await client.query(`
     INSERT INTO staff_roles (id, name, permissions) VALUES
-    ('admin', 'Tổng Quản Lý', ARRAY['staff.manage', 'settings.write', 'settings.read', 'audit.read', 'catalog.read', 'catalog.write', 'kitchen.read', 'kitchen.write', 'pos.sell', 'pos.receipt', 'cash.manage', 'inventory.read', 'inventory.write', 'orders.read', 'finance.read', 'pricing.promotions', 'cskh.manage', 'cms.manage', 'customer.portal']),
-    ('cashier', 'Thu Ngân POS', ARRAY['pos.sell', 'pos.receipt', 'cash.manage', 'orders.read']),
-    ('barista', 'Barista Bếp KDS', ARRAY['kitchen.read', 'kitchen.write']),
-    ('inventory', 'Thủ Kho & Nguyên Liệu', ARRAY['inventory.read', 'inventory.write', 'catalog.read']),
-    ('cskh', 'Chuyên Viên CSKH', ARRAY['care.read', 'care.write', 'orders.read']),
-    ('customer', 'Khách Hàng Hội Viên', ARRAY['customer.portal', 'customer.profile', 'customer.coupons', 'customer.orders'])
-    ON CONFLICT (id) DO NOTHING;
+    ('role_admin', 'Tổng Quản Lý', ARRAY['pos.sell', 'pos.receipt', 'cash.manage', 'finance.read', 'orders.read', 'kitchen.read', 'kitchen.write', 'catalog.read', 'catalog.write', 'inventory.read', 'inventory.write', 'pricing.promotions', 'pricing.manage', 'reports.read', 'reports.export', 'care.read', 'care.write', 'cskh.manage', 'privacy.manage', 'cms.write', 'cms.manage', 'staff.manage', 'settings.read', 'settings.write', 'audit.read', 'customer.portal']),
+    ('role_manager', 'Quản Lý Cửa Hàng', ARRAY['staff.manage', 'settings.write', 'settings.read', 'audit.read', 'catalog.read', 'catalog.write', 'kitchen.read', 'kitchen.write', 'pos.sell', 'pos.receipt', 'cash.manage', 'inventory.read', 'inventory.write', 'orders.read', 'finance.read', 'pricing.promotions', 'cskh.manage']),
+    ('role_cashier', 'Thu Ngân POS', ARRAY['pos.sell', 'pos.receipt', 'cash.manage', 'orders.read']),
+    ('role_barista', 'Barista Pha Chế', ARRAY['kitchen.read', 'kitchen.write']),
+    ('role_inventory', 'Thủ Kho / Vật Tư', ARRAY['inventory.read', 'inventory.write', 'catalog.read']),
+    ('role_cskh', 'Chăm Sóc CSKH', ARRAY['care.read', 'care.write', 'orders.read']),
+    ('staff', 'Nhân Viên', ARRAY['pos.sell', 'orders.read']),
+    ('role_customer', 'Khách Hàng Hội Viên', ARRAY['customer.portal', 'customer.profile', 'customer.coupons', 'customer.orders'])
+    ON CONFLICT (id) DO UPDATE SET permissions = EXCLUDED.permissions, name = EXCLUDED.name;
   `);
+  await client.query(`UPDATE staff_roles SET is_system = true`);
 
-  // Staff & Customer Members
-  const passwordHash = await hashPassword('test-password');
-  const allPermissions = [
-    'staff.manage', 'settings.write', 'settings.read', 'audit.read',
-    'catalog.read', 'catalog.write', 'kitchen.read', 'kitchen.write',
-    'pos.sell', 'pos.receipt', 'cash.manage', 'inventory.read',
-    'inventory.write', 'orders.read', 'finance.read', 'pricing.promotions',
-    'cskh.manage', 'cms.manage', 'customer.portal'
-  ];
+  // Specific role accounts seeding
+  const adminUsername = process.env.DEV_ADMIN_USERNAME || 'admin';
+  const adminPassword = process.env.DEV_ADMIN_PASSWORD || 'Admin@Verite2026!';
+  if (adminPassword.length < 12) throw new Error('DEV_ADMIN_PASSWORD must contain at least 12 characters');
+  const passwordHash = await hashPassword(adminPassword);
 
-  await client.query(`
-    INSERT INTO staff_members (id, username, display_name, password_hash, permissions, mfa_secret_encrypted)
-    VALUES
-      ('usr_manager_01', 'quan-ly', 'Nguyễn Văn Quản Lý', $1, $2, NULL),
-      ('usr_cashier_01', 'thu-ngan', 'Trần Thị Thu Ngân', $1, ARRAY['pos.sell', 'pos.receipt', 'cash.manage', 'orders.read'], NULL),
-      ('usr_barista_01', 'barista', 'Lê Hoàng Barista', $1, ARRAY['kitchen.read', 'kitchen.write'], NULL),
-      ('usr_inventory_01', 'thu-kho', 'Phạm Minh Thủ Kho', $1, ARRAY['inventory.read', 'inventory.write', 'catalog.read'], NULL),
-      ('usr_cskh_01', 'cskh', 'Đỗ Thị CSKH', $1, ARRAY['care.read', 'care.write', 'orders.read'], NULL),
-      ('usr_customer_01', 'khach-hang', 'Nguyễn Hoàng Long', $1, ARRAY['customer.portal', 'customer.profile', 'customer.coupons', 'customer.orders'], NULL)
-    ON CONFLICT (id) DO UPDATE SET mfa_secret_encrypted = NULL, password_hash = EXCLUDED.password_hash;
-  `, [passwordHash, allPermissions]);
+  // 1. Manager (Tổng Quản Lý)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000002',$1,'Tổng Quản Lý',$2,$3,ARRAY['pos.sell','pos.receipt','cash.manage','finance.read','orders.read','kitchen.read','kitchen.write','catalog.read','catalog.write','inventory.read','inventory.write','pricing.promotions','pricing.manage','reports.read','reports.export','care.read','care.write','cskh.manage','privacy.manage','cms.write','cms.manage','staff.manage','settings.read','settings.write','audit.read'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions, username = EXCLUDED.username`,
+    [adminUsername, adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000002', 'role_admin') ON CONFLICT DO NOTHING`);
+
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000008','quan-ly','Nguyễn Văn Quản Lý',$1,$2,ARRAY['staff.manage','settings.write','settings.read','audit.read','catalog.read','catalog.write','kitchen.read','kitchen.write','pos.sell','pos.receipt','cash.manage','inventory.read','inventory.write','orders.read','finance.read','pricing.manage','care.read','care.write','cms.write'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions, username = EXCLUDED.username`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000008', 'role_manager') ON CONFLICT (staff_id, role_id) DO NOTHING`);
+
+  // 2. Cashier (Thu Ngân POS)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000004','thu-ngan','Trần Thị Thu Ngân',$1,$2,ARRAY['pos.sell','pos.receipt','cash.manage','orders.read'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000004', 'role_cashier') ON CONFLICT DO NOTHING`);
+
+  // 3. Barista (Pha Chế KDS)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000003','barista','Lê Hoàng Barista',$1,$2,ARRAY['kitchen.read','kitchen.write'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000003', 'role_barista') ON CONFLICT DO NOTHING`);
+
+  // 4. Inventory (Thủ Kho)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000007','thu-kho','Phạm Minh Thủ Kho',$1,$2,ARRAY['inventory.read','inventory.write','catalog.read'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000007', 'role_inventory') ON CONFLICT DO NOTHING`);
+
+  // 5. CSKH (Chăm Sóc Khách Hàng)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000005','cskh','Đỗ Thị CSKH',$1,$2,ARRAY['care.read','care.write','orders.read'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000005', 'role_cskh') ON CONFLICT DO NOTHING`);
+
+  // 6. Staff (Nhân Viên Vận Hành Chung)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,permissions)
+    VALUES ('1000000009','nhan-vien','Nguyễn Văn Nhân Viên',$1,$2,ARRAY['pos.sell','orders.read'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000009', 'staff') ON CONFLICT DO NOTHING`);
+
+  // 7. Customer (Khách Hàng Hội Viên)
+  await client.query(`INSERT INTO "Account" (id,username,display_name,password,password_hash,phone,permissions)
+    VALUES ('1000000006','khach-hang','Nguyễn Hoàng Long',$1,$2,'0901234567',ARRAY['customer.portal'])
+    ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, password_hash = EXCLUDED.password_hash, permissions = EXCLUDED.permissions`,
+    [adminPassword, passwordHash]);
+  await client.query(`INSERT INTO customers (id, display_name, account_id) VALUES ('cust_seed_01', 'Nguyễn Hoàng Long', '1000000006') ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id`);
+  await client.query(`INSERT INTO staff_member_roles (staff_id, role_id) VALUES ('1000000006', 'role_customer') ON CONFLICT DO NOTHING`);
+  await client.query(`SELECT setval('account_id_seq', GREATEST(1000000009, COALESCE((SELECT max(id::bigint) FROM "Account" WHERE id ~ '^[0-9]{10}$'), 1000000000)), true)`);
 
   // Categories
   await client.query(`
@@ -180,6 +318,59 @@ try {
     ON CONFLICT (variant_id) DO NOTHING;
   `);
 
+  // Modifier Groups & Options
+  await client.query(`
+    INSERT INTO catalog_modifier_groups (id, product_id, name, min_selections, max_selections, sort_order, active) VALUES
+      ('grp_sugar_oolong', 'prod_oolong', 'Mức Độ Ngọt', 1, 1, 1, true),
+      ('grp_ice_oolong', 'prod_oolong', 'Mức Độ Đá / Nhiệt', 1, 1, 2, true),
+      ('grp_top_oolong', 'prod_oolong', 'Topping Chọn Thêm', 0, 3, 3, true)
+    ON CONFLICT (id) DO NOTHING;
+  `);
+
+  await client.query(`
+    INSERT INTO catalog_modifier_options (id, group_id, name, is_default, active, suspended) VALUES
+      ('opt_s0', 'grp_sugar_oolong', '0% Đường', false, true, false),
+      ('opt_s30', 'grp_sugar_oolong', '30% Đường', false, true, false),
+      ('opt_s50', 'grp_sugar_oolong', '50% Đường', true, true, false),
+      ('opt_s70', 'grp_sugar_oolong', '70% Đường', false, true, false),
+      ('opt_s100', 'grp_sugar_oolong', '100% Đường', false, true, false),
+      ('opt_sg_0', 'grp_sugar_oolong', '0% Đường Mộc', false, true, false),
+      ('opt_sg_30', 'grp_sugar_oolong', '30% Đường Mộc', false, true, false),
+      ('opt_sg_50', 'grp_sugar_oolong', '50% Đường Mộc', false, true, false),
+      ('opt_sg_70', 'grp_sugar_oolong', '70% Đường Mộc', false, true, false),
+      ('opt_sg_100', 'grp_sugar_oolong', '100% Đường Mộc', false, true, false),
+      ('opt_ice_hot', 'grp_ice_oolong', 'Ấm nóng', false, true, false),
+      ('opt_ice_none', 'grp_ice_oolong', 'Không đá', false, true, false),
+      ('opt_ice_0', 'grp_ice_oolong', 'Không đá', false, true, false),
+      ('opt_ice_50', 'grp_ice_oolong', '50% Đá', true, true, false),
+      ('opt_ice_70', 'grp_ice_oolong', '70% Đá', false, true, false),
+      ('opt_ice_100', 'grp_ice_oolong', '100% Đá', false, true, false),
+      ('opt_pearl', 'grp_top_oolong', 'Trân Châu Hoàng Kim', false, true, false),
+      ('opt_cheese', 'grp_top_oolong', 'Kem Phô Mai Cheese', false, true, false),
+      ('opt_coconut_jelly', 'grp_top_oolong', 'Thạch Dừa Giòn', false, true, false),
+      ('opt_grass_jelly', 'grp_top_oolong', 'Sương Sáo Thảo Mộc', false, true, false),
+      ('opt_top_sen', 'grp_top_oolong', 'Hạt Sen Tươi Mộc', false, true, false),
+      ('opt_top_kem_sen', 'grp_top_oolong', 'Kem Sen Tuyết Macchiato', false, true, false),
+      ('opt_top_tc_hk', 'grp_top_oolong', 'Trân Châu Hoàng Kim Thủ Công', false, true, false),
+      ('opt_top_suong_sao', 'grp_top_oolong', 'Sương Sáo Cổ Thụ', false, true, false),
+      ('opt_top_thach_nhai', 'grp_top_oolong', 'Thạch Lục Trà Nhài Tây Bắc', false, true, false)
+    ON CONFLICT (id) DO NOTHING;
+  `);
+
+  await client.query(`
+    INSERT INTO modifier_prices (option_id, amount_vnd) VALUES
+      ('opt_pearl', 10000),
+      ('opt_cheese', 12000),
+      ('opt_coconut_jelly', 8000),
+      ('opt_grass_jelly', 8000),
+      ('opt_top_sen', 12000),
+      ('opt_top_kem_sen', 15000),
+      ('opt_top_tc_hk', 10000),
+      ('opt_top_suong_sao', 10000),
+      ('opt_top_thach_nhai', 10000)
+    ON CONFLICT (option_id) DO NOTHING;
+  `);
+
   // Coupons
   await client.query(`
     INSERT INTO coupons (id, code, rule_type, percent_basis_points, amount_vnd, active) VALUES
@@ -201,8 +392,10 @@ try {
     ON CONFLICT (id) DO NOTHING;
   `);
 
-  await client.end();
-  console.log('✓ Seeding complete: Users, Menu, Coupons, Inventory are ready!');
+    await seedCareDemoData(client);
+    await client.end();
+    console.log('✓ Seeding complete: Users, Menu, Coupons, Inventory are ready!');
+  }
 
   // Start API server
   console.log('\n🚀 Starting NestJS API server on port 3001...');
@@ -217,7 +410,7 @@ try {
       ALLOW_DEV_MFA: 'true',
       SKIP_MFA: 'true'
     },
-    stdio: 'inherit'
+    stdio: ['ignore', 'inherit', 'inherit']
   });
 
   apiProcess.on('exit', (code) => {

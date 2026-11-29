@@ -66,7 +66,7 @@ export function evaluateCouponEligibility(
   // 1. Evaluate Target Audience
   const target = coupon.target_config || { audience: 'ALL' };
   if (target.audience === 'NEW_CUSTOMER') {
-    if (customerContext.ordersCount !== undefined && customerContext.ordersCount > 0) {
+    if (customerContext.ordersCount === undefined || customerContext.ordersCount > 0) {
       return { eligible: false, reason: 'Mã ưu đãi chỉ áp dụng cho đơn hàng đầu tiên.' };
     }
   } else if (target.audience === 'MEMBERSHIP_TIER') {
@@ -204,7 +204,15 @@ export function calculateCouponDiscount(
     }
     discount = Math.min(basisSubtotal, calculated);
   } else if (rewardType === 'FIXED_AMOUNT') {
-    const maxApplicable = qualifiedSubtotal > 0 ? qualifiedSubtotal : totalSubtotal;
+    const hasItemFilters = Boolean(
+      (conditions.applicableCategories && conditions.applicableCategories.length > 0) ||
+      (conditions.excludedCategories && conditions.excludedCategories.length > 0) ||
+      (conditions.applicableProducts && conditions.applicableProducts.length > 0) ||
+      (conditions.excludedProducts && conditions.excludedProducts.length > 0)
+    );
+    const maxApplicable = rewards?.applyScope === 'ORDER_SUBTOTAL'
+      ? totalSubtotal
+      : (hasItemFilters ? qualifiedSubtotal : (qualifiedSubtotal > 0 ? qualifiedSubtotal : totalSubtotal));
     discount = Math.min(maxApplicable, fixedAmount);
   } else if (rewardType === 'FREE_SHIPPING') {
     const maxShippingDiscount = rewards?.shippingDiscountMaxVnd ?? deliveryFee;

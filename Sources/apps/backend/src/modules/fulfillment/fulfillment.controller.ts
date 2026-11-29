@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import { FulfillmentService } from './fulfillment.service';
 
 @Controller('fulfillment')
@@ -68,7 +69,7 @@ export class FulfillmentController {
     const command = b.command || (request.url.includes('/ready') ? 'READY' : undefined);
     if (command !== 'READY' && command !== 'REPORT_ISSUE') throw invalid();
     if (command === 'REPORT_ISSUE' && (typeof b.reason !== 'string' || !b.reason.trim())) throw invalid();
-    const key = request.header('Idempotency-Key') ?? 'ready_' + unitId;
+    const key = request.header('Idempotency-Key') || ('auto_status_' + randomBytes(8).toString('hex'));
 
     const token = this.extractToken(request);
     const data = await this.service.updatePreparationStatus(
@@ -99,7 +100,7 @@ export class FulfillmentController {
     const invalid = () => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.' } });
     if (!unitId) throw invalid();
     const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body as Record<string, unknown> : {};
-    const key = request.header('Idempotency-Key') ?? 'remake_' + unitId;
+    const key = request.header('Idempotency-Key') || ('auto_remake_' + randomBytes(8).toString('hex'));
 
     const token = this.extractToken(request);
     const data = await this.service.remakeUnit(
@@ -131,7 +132,7 @@ export class FulfillmentController {
     const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body as Record<string, unknown> : {};
     const recipientType = (b.recipientType === 'COURIER' ? 'COURIER' : 'CUSTOMER');
     const recipientRef = String(b.recipientRef || 'Direct Handoff');
-    const key = request.header('Idempotency-Key') ?? 'handoff_' + orderId;
+    const key = request.header('Idempotency-Key') || ('auto_handoff_' + randomBytes(8).toString('hex'));
 
     const token = this.extractToken(request);
     const data = await this.service.handoffOrder(

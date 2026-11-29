@@ -10,6 +10,7 @@ export interface IngredientInput {
   unit: string;
   lowStockThreshold: string;
   supplierId: string | null;
+  active?: boolean;
 }
 
 export interface SupplierInput {
@@ -22,6 +23,7 @@ export interface SupplierInput {
 export interface RecipeVersionInput {
   variantId: string;
   expectedActiveVersion: number;
+  updateRecipeId?: string;
   effectiveAt: string;
   baseIngredients: { ingredientId: string; quantity: string }[];
   modifierDeltas: { optionId: string; ingredients: { ingredientId: string; quantity: string }[] }[];
@@ -69,22 +71,24 @@ export class InventoryService {
       let before: object | null = null;
 
       if (id) {
-        const old = await client.query<{ version: number }>(
+        const old = await client.query<{ version: number; active: boolean }>(
           'SELECT * FROM ingredients WHERE id=$1 FOR UPDATE',
           [id]
         );
         if (!old.rows[0] || old.rows[0].version !== input.expectedVersion) throw conflict();
         before = old.rows[0];
         version = input.expectedVersion! + 1;
+        const nextActive = input.active !== undefined ? input.active : old.rows[0].active;
         await client.query(
-          'UPDATE ingredients SET name=$2, unit=$3, low_stock_threshold=$4, supplier_id=$5, version=$6 WHERE id=$1',
-          [id, input.name, input.unit, input.lowStockThreshold, input.supplierId, version]
+          'UPDATE ingredients SET name=$2, unit=$3, low_stock_threshold=$4, supplier_id=$5, active=$6, version=$7 WHERE id=$1',
+          [id, input.name, input.unit, input.lowStockThreshold, input.supplierId, nextActive, version]
         );
       } else {
         id = 'ing_' + randomBytes(8).toString('hex');
+        const nextActive = input.active !== undefined ? input.active : true;
         await client.query(
-          'INSERT INTO ingredients(id, name, unit, low_stock_threshold, supplier_id, on_hand, reserved, version, active) VALUES($1, $2, $3, $4, $5, 0, 0, 1, true)',
-          [id, input.name, input.unit, input.lowStockThreshold, input.supplierId]
+          'INSERT INTO ingredients(id, name, unit, low_stock_threshold, supplier_id, on_hand, reserved, version, active) VALUES($1, $2, $3, $4, $5, 0, 0, 1, $6)',
+          [id, input.name, input.unit, input.lowStockThreshold, input.supplierId, nextActive]
         );
       }
 
@@ -107,6 +111,39 @@ export class InventoryService {
       const variant = await client.query('SELECT id FROM catalog_variants WHERE id=$1', [input.variantId]);
       if (!variant.rowCount) throw invalid('Biến thể không tồn tại.');
 
+      if (input.updateRecipeId) {
+        // In-place update of an existing recipe version (no new version created).
+        const existing = await client.query<{ version: number }>(
+          'SELECT version FROM recipe_versions WHERE id=$1 AND variant_id=$2 FOR UPDATE',
+          [input.updateRecipeId, input.variantId]
+        );
+        if (!existing.rowCount) throw invalid('Công thức cần cập nhật không tồn tại.');
+        const recipeId = input.updateRecipeId;
+        await client.query('UPDATE recipe_versions SET effective_at=$2 WHERE id=$1', [recipeId, input.effectiveAt]);
+        await client.query('DELETE FROM recipe_ingredients WHERE recipe_id=$1', [recipeId]);
+        await client.query('DELETE FROM recipe_modifier_ingredients WHERE recipe_id=$1', [recipeId]);
+        for (const base of input.baseIngredients) {
+          await client.query(
+            'INSERT INTO recipe_ingredients(recipe_id, ingredient_id, quantity) VALUES($1, $2, $3)',
+            [recipeId, base.ingredientId, base.quantity]
+          );
+        }
+        for (const mod of input.modifierDeltas) {
+          for (const ing of mod.ingredients) {
+            await client.query(
+              'INSERT INTO recipe_modifier_ingredients(recipe_id, option_id, ingredient_id, quantity_delta) VALUES($1, $2, $3, $4)',
+              [recipeId, mod.optionId, ing.ingredientId, ing.quantity]
+            );
+          }
+        }
+        const updState = new Date(input.effectiveAt) <= new Date() ? 'ACTIVE' : 'SCHEDULED';
+        await client.query(
+          'INSERT INTO audit_entries(id, actor_id, action, resource_id, request_id, before_data, after_data, ip_address) VALUES($1, $2, $3, $4, $5, $6, $7, $8)',
+          ['aud_' + randomBytes(16).toString('hex'), actorId, 'recipe.update', recipeId, requestId, null, { recipeId, version: existing.rows[0].version, state: updState }, ip ?? null]
+        );
+        return { recipeId, version: existing.rows[0].version, state: updState };
+      }
+
       const latestVer = await client.query<{ version: number }>(
         'SELECT COALESCE(MAX(version), 0) AS version FROM recipe_versions WHERE variant_id=$1',
         [input.variantId]
@@ -120,6 +157,10 @@ export class InventoryService {
       );
 
       for (const base of input.baseIngredients) {
+        const qty = parseFloat(base.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw invalid('Định lượng nguyên liệu nền phải lớn hơn 0.');
+        }
         await client.query(
           'INSERT INTO recipe_ingredients(recipe_id, ingredient_id, quantity) VALUES($1, $2, $3)',
           [recipeId, base.ingredientId, base.quantity]
@@ -127,6 +168,11 @@ export class InventoryService {
       }
 
       for (const mod of input.modifierDeltas) {
+        if (!mod.optionId) continue;
+        const optExists = await client.query('SELECT id FROM catalog_modifier_options WHERE id=$1', [mod.optionId]);
+        if (!optExists.rowCount) {
+          throw invalid(`Tùy chọn Topping "${mod.optionId}" không tồn tại trong thực đơn.`);
+        }
         for (const ing of mod.ingredients) {
           await client.query(
             'INSERT INTO recipe_modifier_ingredients(recipe_id, option_id, ingredient_id, quantity_delta) VALUES($1, $2, $3, $4)',
@@ -196,7 +242,10 @@ export class InventoryService {
       }
 
       const currentOnHand = parseFloat(ingRes.rows[0].on_hand) || 0;
-      const countedOnHand = parseFloat(input.countedOnHand) || 0;
+      const countedOnHand = Number(input.countedOnHand);
+      if (!Number.isFinite(countedOnHand) || countedOnHand < 0) {
+        throw new HttpException({ error: { code: 'VALIDATION_ERROR', message: 'Số lượng kiểm kê không hợp lệ.' } }, 400);
+      }
       const reserved = parseFloat(ingRes.rows[0].reserved) || 0;
       const delta = countedOnHand - currentOnHand;
       const newVersion = ingRes.rows[0].version + 1;
@@ -212,13 +261,17 @@ export class InventoryService {
         [input.ingredientId, countedOnHand, newVersion]
       );
 
+      const affectedOrderIds = countedOnHand < reserved
+        ? await this.repository.findAffectedOpenOrdersForIngredient(client, input.ingredientId)
+        : [];
+
       const available = (countedOnHand - reserved).toFixed(3);
       const result = {
         movementId,
         onHand: countedOnHand.toFixed(3),
         reserved: reserved.toFixed(3),
         available,
-        affectedOrderIds: [],
+        affectedOrderIds,
         version: newVersion,
       };
 
@@ -274,5 +327,83 @@ export class InventoryService {
   async listRecipeVersions(token: string, variantId: string): Promise<object> {
     await this.access.requirePermission(token, 'inventory.read');
     return this.repository.listRecipeVersions(variantId);
+  }
+
+  /** I07-all: Lists all recipe versions across all variants. */
+  async listAllRecipes(token: string): Promise<object> {
+    await this.access.requirePermission(token, 'inventory.read');
+    return this.repository.listAllRecipes();
+  }
+
+  /** I03-update: Updates an existing BOM recipe version in-place. */
+  async updateRecipeVersion(
+    token: string,
+    csrf: string,
+    recipeId: string,
+    input: {
+      effectiveAt: string;
+      baseIngredients: { ingredientId: string; quantity: string }[];
+      modifierDeltas: { optionId: string; ingredients: { ingredientId: string; quantity: string }[] }[];
+    },
+    requestId: string,
+    ip: string | undefined
+  ): Promise<object> {
+    const invalid = (message: string) => new HttpException({ error: { code: 'VALIDATION_ERROR', message } }, 400);
+
+    return this.repository.transaction(async client => {
+      const actorId = await this.access.authorizeWrite(client, token, csrf, 'inventory.write');
+
+      const existing = await client.query<{ id: string; variant_id: string; version: number }>(
+        'SELECT id, variant_id, version FROM recipe_versions WHERE id=$1 FOR UPDATE',
+        [recipeId]
+      );
+      if (!existing.rows[0]) {
+        throw new HttpException({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy công thức BOM cần cập nhật.' } }, 404);
+      }
+      if (!input.baseIngredients.length) {
+        throw invalid('Công thức BOM phải có ít nhất 1 nguyên liệu nền.');
+      }
+
+      await client.query('UPDATE recipe_versions SET effective_at=$2 WHERE id=$1', [recipeId, input.effectiveAt]);
+      await client.query('DELETE FROM recipe_ingredients WHERE recipe_id=$1', [recipeId]);
+      await client.query('DELETE FROM recipe_modifier_ingredients WHERE recipe_id=$1', [recipeId]);
+
+      for (const base of input.baseIngredients) {
+        const qty = parseFloat(base.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw invalid('Định lượng nguyên liệu nền phải lớn hơn 0.');
+        }
+        await client.query(
+          'INSERT INTO recipe_ingredients(recipe_id, ingredient_id, quantity) VALUES($1, $2, $3)',
+          [recipeId, base.ingredientId, base.quantity]
+        );
+      }
+
+      for (const mod of input.modifierDeltas) {
+        if (!mod.optionId) continue;
+        const optExists = await client.query('SELECT id FROM catalog_modifier_options WHERE id=$1', [mod.optionId]);
+        if (!optExists.rowCount) {
+          throw invalid(`Tùy chọn Topping "${mod.optionId}" không tồn tại trong thực đơn.`);
+        }
+        for (const ing of mod.ingredients) {
+          await client.query(
+            'INSERT INTO recipe_modifier_ingredients(recipe_id, option_id, ingredient_id, quantity_delta) VALUES($1, $2, $3, $4)',
+            [recipeId, mod.optionId, ing.ingredientId, ing.quantity]
+          );
+        }
+      }
+
+      const state = new Date(input.effectiveAt) <= new Date() ? 'ACTIVE' : 'SCHEDULED';
+      await client.query(
+        'INSERT INTO audit_entries(id, actor_id, action, resource_id, request_id, before_data, after_data, ip_address) VALUES($1, $2, $3, $4, $5, $6, $7, $8)',
+        ['aud_' + randomBytes(16).toString('hex'), actorId, 'recipe.update', recipeId, requestId, existing.rows[0], { recipeId, effectiveAt: input.effectiveAt, state }, ip ?? null]
+      );
+
+      return {
+        recipeId,
+        version: existing.rows[0].version,
+        state,
+      };
+    });
   }
 }

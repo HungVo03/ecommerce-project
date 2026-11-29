@@ -1,7 +1,16 @@
 node_modules/
+Sources/apps/backend/.dev-pg-data/
 .next/
 dist/
 .pnpm-store/
 .superpowers/
 .env
 .env.local
+.turbo/
+*.log
+*.tsbuildinfo
+.cache/
+.settings-test/
+*-test/
+*.test-cache/
+

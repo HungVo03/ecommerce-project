@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="800" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B231D" />
+      <stop offset="55%" stop-color="#3B2E25" />
+      <stop offset="100%" stop-color="#1E3F32" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="45%" r="50%">
+      <stop offset="0%" stop-color="#F3D9B1" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#F3D9B1" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)" />
+  <circle cx="400" cy="270" r="240" fill="url(#glow)" />
+  <g transform="translate(320 175)" stroke="#F3D9B1" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+    <path d="M25 60h110l-14 145a16 16 0 0 1-16 14H55a16 16 0 0 1-16-14L25 60Z" fill="#1A1410" fill-opacity="0.35" />
+    <path d="M18 60h124" />
+    <path d="M52 60V42a28 28 0 0 1 56 0v18" />
+    <path d="M96 15l18 45" />
+    <circle cx="62" cy="175" r="7" fill="#D97706" stroke="none" />
+    <circle cx="84" cy="182" r="7" fill="#D97706" stroke="none" />
+    <circle cx="102" cy="172" r="7" fill="#D97706" stroke="none" />
+    <circle cx="72" cy="162" r="6" fill="#F3D9B1" fill-opacity="0.6" stroke="none" />
+  </g>
+  <text x="400" y="465" text-anchor="middle" fill="#F3D9B1" font-family="Georgia, serif" font-size="28" letter-spacing="4">CƯNG TEA · ATELIER</text>
+  <text x="400" y="500" text-anchor="middle" fill="#C7B9A7" font-family="system-ui, sans-serif" font-size="14" letter-spacing="3">TRÀ SỮA MỘC &amp; TRÀ ĐẠO THỦ CÔNG</text>
+</svg>

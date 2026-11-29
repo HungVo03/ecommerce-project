@@ -36,9 +36,10 @@ export class PaymentsController {
   /** P03: Webhook from payment gateway. */
   @Post('webhooks/payments/:provider')
   @HttpCode(200)
-  async receiveWebhook(@Param('provider') provider: string, @Body() body: unknown): Promise<object> {
+  async receiveWebhook(@Param('provider') provider: string, @Body() body: unknown, @Req() request: Request): Promise<object> {
     const payload = (body && typeof body === 'object' && !Array.isArray(body)) ? body as Record<string, unknown> : {};
-    const data = await this.service.receivePaymentWebhook(provider, payload);
+    const signature = request.header('X-Webhook-Signature') ?? request.header('X-Signature') ?? '';
+    const data = await this.service.receivePaymentWebhook(provider, payload, signature);
     return { data };
   }
 
@@ -194,7 +195,7 @@ export class PaymentsController {
   }
 
   /** P13: List cash shifts history. */
-  @Get('cash-shifts')
+  @Get(['cash-shifts', 'payments/cash-shifts'])
   async listCashShifts(
     @Req() request: Request,
     @Query('status') status?: string,

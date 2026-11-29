@@ -12,6 +12,7 @@ test('PricingService.calculateQuote calculates coupon discount with category fil
           if (sql.includes('FROM carts')) {
             return { rows: [{ id: 'cart_1', version: 1, customer_id: 'cust_1' }] };
           }
+          if (sql.includes('FROM customers')) return { rows: [{ status: 'ACTIVE', merged_into_id: null }] };
           if (sql.includes('FROM cart_lines')) {
             return {
               rows: [
@@ -52,7 +53,7 @@ test('PricingService.calculateQuote calculates coupon discount with category fil
     }),
   } as unknown as PricingRepository;
 
-  const mockAccess = {} as unknown as AccessService;
+  const mockAccess = { readSalesSettings: async () => ({version:1, timeZone:'Asia/Ho_Chi_Minh', pickupEnabled:true, deliveryEnabled:true, deliveryFeeVnd:15000, freeDeliveryThreshold:null, hours:[]}) } as unknown as AccessService;
   const service = new PricingService(mockAccess, mockRepo);
 
   const quote = await service.calculateQuote({
@@ -84,6 +85,7 @@ test('PricingService.calculateQuote throws COUPON_NOT_ELIGIBLE when audience con
       const mockClient = {
         query: async (sql: string) => {
           if (sql.includes('FROM carts')) return { rows: [{ id: 'cart_1', version: 1, customer_id: 'cust_returning' }] };
+          if (sql.includes('FROM customers')) return { rows: [{ status: 'ACTIVE', merged_into_id: null }] };
           if (sql.includes('FROM cart_lines')) {
             return {
               rows: [{ line_id: 'line_1', product_id: 'p1', variant_id: 'v1', quantity: 1, category_id: 'cat_1', variant_price: '50000' }],
@@ -107,7 +109,7 @@ test('PricingService.calculateQuote throws COUPON_NOT_ELIGIBLE when audience con
     }),
   } as unknown as PricingRepository;
 
-  const service = new PricingService({} as any, mockRepo);
+  const service = new PricingService({ readSalesSettings: async () => ({version:1, timeZone:'Asia/Ho_Chi_Minh', pickupEnabled:true, deliveryEnabled:true, deliveryFeeVnd:15000, freeDeliveryThreshold:null, hours:[]}) } as any, mockRepo);
 
   await assert.rejects(
     service.calculateQuote({
@@ -122,4 +124,15 @@ test('PricingService.calculateQuote throws COUPON_NOT_ELIGIBLE when audience con
       return true;
     }
   );
+});
+
+test('coupon quote rejects a guest before applying a discount', async () => {
+  const repository = { transaction: async (fn: any) => fn({ query: async (sql: string) => {
+    if (sql.includes('FROM carts')) return { rows: [{ id: 'guest_cart', version: 1, customer_id: null }] };
+    if (sql.includes('FROM customers c JOIN')) return { rows: [{ status: 'ACTIVE', merged_into_id: null }] };
+          if (sql.includes('FROM cart_lines')) return { rows: [{ line_id: 'l', product_id: 'p', variant_id: 'v', quantity: 1, category_id: null, variant_price: '100000' }] };
+    return { rows: [] };
+  } }), findCouponByCode: async () => ({ id: 'coupon', active: true, usage_limit: null, times_used: 0, target_config: { audience: 'ALL' }, condition_rules: {}, reward_rules: { rewardType: 'PERCENT', percentBasisPoints: 1000 } }) } as unknown as PricingRepository;
+  const service = new PricingService({ readSalesSettings: async () => ({ version: 1, pickupEnabled: true, deliveryEnabled: true, deliveryFeeVnd: 0, freeDeliveryThreshold: null }) } as any, repository);
+  await assert.rejects(service.calculateQuote({ cartId: 'guest_cart', cartVersion: 1, couponCode: 'TEST', fulfillment: { kind: 'PICKUP' } }), (error: any) => error.response?.error?.code === 'COUPON_MEMBER_REQUIRED');
 });

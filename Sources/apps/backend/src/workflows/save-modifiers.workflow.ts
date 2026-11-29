@@ -13,7 +13,7 @@ export class SaveModifiersWorkflow {
   /** Replaces the active modifier configuration and stores option prices in one transaction. */
   async execute(token:string,csrf:string,productId:string,input:ModifierInput,requestId:string,ip:string|undefined):Promise<object> {
     const invalid = () => new HttpException({error:{code:'VALIDATION_ERROR',message:'Tùy chọn thuộc món hoặc nhóm khác.'}},400);
-    return this.catalog.transaction(async client => {
+    const res = await this.catalog.transaction(async client => {
       const actor = await this.access.authorizeWrite(client,token,csrf,'catalog.write');
       const product = await client.query<{version:number}>('SELECT version FROM catalog_products WHERE id=$1 FOR UPDATE',[productId]);
       if (!product.rows[0] || product.rows[0].version !== input.expectedVersion) throw new HttpException({error:{code:'VERSION_CONFLICT',message:'Phiên bản không hợp lệ.'}},409);
@@ -40,5 +40,7 @@ export class SaveModifiersWorkflow {
         ['aud_'+randomBytes(16).toString('hex'),actor,'catalog.modifiers.save',productId,requestId,{version:input.expectedVersion},{version,groups:input.groups},ip ?? null]);
       return {id:productId,version};
     });
+    this.catalog.notifyInvalidate();
+    return res;
   }
 }

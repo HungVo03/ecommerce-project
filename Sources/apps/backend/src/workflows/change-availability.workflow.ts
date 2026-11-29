@@ -12,7 +12,7 @@ export class ChangeAvailabilityWorkflow {
   /** Applies a deduplicated availability command and returns affected live orders. */
   async execute(token:string,csrf:string,key:string,input:AvailabilityInput,requestId:string,ip:string|undefined):Promise<object> {
     const hash = createHash('sha256').update(JSON.stringify({command:input.command,targetType:input.targetType,targetId:input.targetId,expectedVersion:input.expectedVersion,reason:input.reason,resumeAt:input.resumeAt})).digest('hex');
-    return this.catalog.transaction(async client => {
+    const res = await this.catalog.transaction(async client => {
       const actorId = await this.access.authorizeWrite(client,token,csrf,'catalog.write');
       const scope = 'staff:'+actorId; const command = 'catalog.changeAvailability';
       const inserted = await client.query(`INSERT INTO idempotency_records(actor_scope,command_type,idempotency_key,request_hash)
@@ -37,5 +37,7 @@ export class ChangeAvailabilityWorkflow {
       await client.query('UPDATE idempotency_records SET response_status=200,response_body=$4 WHERE actor_scope=$1 AND command_type=$2 AND idempotency_key=$3',[scope,command,key,result]);
       return result;
     });
+    this.catalog.notifyInvalidate();
+    return res;
   }
 }

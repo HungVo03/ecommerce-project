@@ -72,6 +72,7 @@ export class AiService {
     recommendation: string;
     recommendedItems: Array<{ id: string; name: string; reason: string }>;
   }> {
+    const safePrompt = (typeof input?.prompt === 'string' ? input.prompt : String(input?.prompt ?? '')).slice(0, 2000);
     // 1. Fetch available menu items from catalog
     let availableTeas: Array<{ id: string; name: string; tasteDescription: string | null; fromPrice: number }> = [];
     try {
@@ -120,31 +121,23 @@ Quy tắc:
           try {
             const resp = await this.genAI.models.generateContent({
               model: 'gemini-2.5-flash',
-              contents: `Yêu cầu của khách hàng: "${input.prompt}"${prefInfo}`,
+              contents: `Yêu cầu của khách hàng: "${safePrompt}"${prefInfo}`,
               config: {
                 systemInstruction,
               },
             });
             outputText = resp.text || '';
-          } catch (e1) {
-            try {
-              const resp = await this.genAI.models.generateContent({
-                model: 'gemini-2.5-flash-lite',
-                contents: `${systemInstruction}\n\nYêu cầu của khách hàng: "${input.prompt}"${prefInfo}`,
-              });
-              outputText = resp.text || '';
-            } catch {
-              const resp = await this.genAI.models.generateContent({
-                model: 'gemini-1.5-flash',
-                contents: `${systemInstruction}\n\nYêu cầu của khách hàng: "${input.prompt}"${prefInfo}`,
-              });
-              outputText = resp.text || '';
-            }
+          } catch {
+            const resp = await this.genAI.models.generateContent({
+              model: 'gemini-2.5-flash-lite',
+              contents: `${systemInstruction}\n\nYêu cầu của khách hàng: "${safePrompt}"${prefInfo}`,
+            });
+            outputText = resp.text || '';
           }
         } else if (typeof this.genAI.interactions?.create === 'function') {
           const interaction = await this.genAI.interactions.create({
             model: 'gemini-3.8-flash',
-            input: `${systemInstruction}\n\nYêu cầu của khách hàng: "${input.prompt}"${prefInfo}`,
+            input: `${systemInstruction}\n\nYêu cầu của khách hàng: "${safePrompt}"${prefInfo}`,
           });
           outputText = interaction?.output_text || interaction?.text || '';
         }
@@ -164,7 +157,7 @@ Quy tắc:
     }
 
     // 3. Fallback Rule-based Sommelier
-    const p = (input.prompt || '').toLowerCase();
+    const p = safePrompt.toLowerCase();
     const pref = input.preferences || {};
 
     if (pref.milk === false) {
@@ -250,7 +243,7 @@ Trả về định dạng JSON:
             text = resp.text || '';
           } catch {
             const resp = await this.genAI.models.generateContent({
-              model: 'gemini-1.5-flash',
+              model: 'gemini-2.5-flash-lite',
               contents: prompt,
             });
             text = resp.text || '';
@@ -294,8 +287,9 @@ Trả về định dạng JSON:
 
   /** AI-powered Backoffice Settings Generator */
   async generateSettingsDraft(input: GenerateSettingsDraftInput): Promise<SettingsDraftResult> {
-    const prompt = input.prompt || 'Trà đạo thủ công cao cấp Swiss Modern Luxury';
-    const style = input.themeStyle || 'luxury';
+    const rawPrompt = typeof input?.prompt === 'string' ? input.prompt : String(input?.prompt ?? '');
+    const prompt = (rawPrompt.trim() || 'Trà đạo thủ công cao cấp Swiss Modern Luxury').slice(0, 2000);
+    const style = typeof input?.themeStyle === 'string' ? input.themeStyle : 'luxury';
 
     if (this.genAI) {
       try {

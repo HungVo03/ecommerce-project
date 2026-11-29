@@ -1,1 +1,10 @@
-{}
+{
+  "name": "projec-e-commerce",
+  "private": true,
+  "scripts": {
+    "dev:storefront": "npm --prefix Sources/apps/storefront run dev",
+    "build:storefront": "npm --prefix Sources/apps/storefront run build",
+    "dev:backend": "npm --prefix Sources/apps/backend run dev",
+    "test:backend": "npm --prefix Sources/apps/backend test"
+  }
+}

@@ -1,0 +1,546 @@
+/* Lucian UX/UI Prompt · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+ * Elements included: #039, #047, #096, #097, #098, #160, #163
+ * Adapted with width:100% / max-width:100% so fixed-size elements fit fluid dashboard grid slots and 375px viewports.
+ */
+
+/* ─── #039 Sliding pill tabs ───────────────────────────────────────────── */
+.u039 { position: relative; width: 100%; max-width: 100%; }
+.u039-tabs {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line);
+}
+.u039-tabs::-webkit-scrollbar { display: none; }
+.u039-pill {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: var(--w, 80px);
+  border-radius: 999px;
+  background: var(--ux-ink);
+  transform: translateX(var(--x, 5px));
+  box-shadow: 0 8px 16px -10px var(--ux-shadow-strong);
+  transition: transform .5s var(--ux-spring), width .5s var(--ux-spring);
+}
+.u039-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border: 0;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ux-ink-2);
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color .35s var(--ux-ease);
+}
+.u039-tab:hover { color: var(--ux-ink); }
+.u039-tab[aria-selected="true"],
+.u039-tab[aria-current="page"] { color: var(--ux-page); }
+.u039-tab[aria-selected="true"]:hover,
+.u039-tab[aria-current="page"]:hover { color: var(--ux-page); }
+.u039-tab:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 2px; }
+
+/* Compact responsive variant for top storefront Navbar */
+.u039.u039-nav {
+  width: auto;
+  max-width: 100%;
+}
+.u039.u039-nav .u039-tabs {
+  padding: 4px;
+}
+.u039.u039-nav .u039-pill {
+  top: 4px;
+  bottom: 4px;
+}
+.u039.u039-nav .u039-tab {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+@media (min-width: 1280px) {
+  .u039.u039-nav .u039-tabs {
+    padding: 5px;
+  }
+  .u039.u039-nav .u039-pill {
+    top: 5px;
+    bottom: 5px;
+  }
+  .u039.u039-nav .u039-tab {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+}
+
+/* ─── #047 Period segmented control ─────────────────────────────────────── */
+.u047-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--ux-surface-2);
+}
+.u047-knob {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: var(--l, 4px);
+  right: var(--r, 4px);
+  border-radius: 12px;
+  background: var(--ux-surface);
+  box-shadow: 0 4px 12px -6px var(--ux-shadow-strong), 0 0 0 1px var(--ux-line);
+}
+.u047-seg.go-r .u047-knob { transition: right .3s var(--ux-ease), left .5s var(--ux-spring) .07s; }
+.u047-seg.go-l .u047-knob { transition: left .3s var(--ux-ease), right .5s var(--ux-spring) .07s; }
+.u047-opt {
+  position: relative;
+  height: 34px;
+  border: 0;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: none;
+  font-size: 12.5px;
+  font-weight: 680;
+  color: var(--ux-ink-3);
+  white-space: nowrap;
+  transition: color .3s, transform .3s var(--ux-spring);
+}
+.u047-opt:hover { color: var(--ux-ink-2); }
+.u047-opt:active { transform: scale(.94); }
+.u047-opt[aria-checked="true"] { color: var(--ux-ink); }
+.u047-opt:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 1px; }
+
+/* ─── #098 Live metric with rolling digits ──────────────────────────────── */
+.u098 {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 152px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 16px;
+  border-radius: 26px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line), 0 24px 48px -36px var(--ux-shadow-strong);
+  overflow: hidden;
+  transition: transform .3s var(--ux-spring), box-shadow .3s var(--ux-ease);
+}
+.u098-btn { cursor: pointer; text-align: left; }
+.u098-btn:hover { box-shadow: 0 0 0 1px var(--ux-line-2), 0 28px 54px -32px var(--ux-shadow-strong); }
+.u098-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ux-ink-2);
+}
+.u098-live {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ux-mint);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ux-mint) 50%, transparent);
+  animation: u098-live 1.6s ease-out infinite;
+}
+.u098.is-warn .u098-live {
+  background: var(--ux-warn);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ux-warn) 50%, transparent);
+}
+.u098.is-danger .u098-live {
+  background: var(--ux-danger);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ux-danger) 50%, transparent);
+}
+.u098.paused .u098-live { background: var(--ux-ink-3); animation: none; }
+@keyframes u098-live {
+  to { box-shadow: 0 0 0 8px color-mix(in srgb, var(--ux-mint) 0%, transparent); }
+}
+.u098-num {
+  display: flex;
+  align-items: flex-start;
+  height: 44px;
+  margin-top: 10px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -.04em;
+  line-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.u098-col {
+  display: inline-flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--d, 0) * -44px));
+  transition: transform .9s cubic-bezier(.3, 1.25, .5, 1);
+  transition-delay: calc(var(--i, 0) * 45ms);
+}
+.u098-col span { height: 44px; }
+.u098-sym { display: inline-block; }
+.u098-sym.sm { font-size: 20px; margin-left: 2px; line-height: 48px; }
+.u098-dl {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ux-ink-3);
+}
+.u098-bd {
+  --c: var(--ux-mint);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c) 15%, transparent);
+  color: var(--c);
+  font-weight: 800;
+  transition: color .3s, background-color .3s;
+}
+.u098-bd.dn { --c: var(--ux-danger); }
+.u098-bd.warn { --c: var(--ux-warn); }
+.u098-bd svg { width: 10px; height: 10px; fill: currentColor; transition: transform .4s var(--ux-spring); }
+.u098-bd.dn svg { transform: rotate(180deg); }
+
+/* ─── #096 Stock line that splits as you scrub ──────────────────────────── */
+.u096 {
+  --c: var(--ux-mint);
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 430px;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 20px 16px;
+  border-radius: 30px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line), 0 30px 60px -36px var(--ux-shadow-strong);
+  overflow: hidden;
+}
+.u096.dn { --c: var(--ux-danger); }
+.u096-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.u096-h small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--ux-ink-3);
+}
+.u096-h small i {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--ux-grad);
+}
+.u096-p {
+  display: block;
+  margin-top: 4px;
+  font-size: 30px;
+  font-weight: 850;
+  letter-spacing: -.045em;
+  font-variant-numeric: tabular-nums;
+}
+.u096-d {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.u096-d b { color: var(--c); transition: color .3s; }
+.u096-d span { color: var(--ux-ink-3); }
+.u096-ch {
+  position: relative;
+  flex: none;
+  height: 236px;
+  margin: 12px -20px 0;
+  touch-action: pan-y;
+  cursor: crosshair;
+  outline: none;
+}
+.u096-ch:focus-visible { box-shadow: inset 0 0 0 2px var(--ux-accent); }
+.u096-ch svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.u096-base {
+  fill: none;
+  stroke: var(--ux-ink-3);
+  stroke-opacity: .35;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.u096-line {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: stroke .3s;
+}
+.u096-gd stop { stop-color: var(--c); transition: stop-color .3s; }
+.u096-ref { stroke: var(--ux-ink-3); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 2 4; }
+.u096-cur { stroke: var(--ux-ink-3); stroke-width: 1; opacity: 0; transition: opacity .2s; }
+.u096.scrub .u096-cur { opacity: .6; }
+.u096-dot { fill: var(--c); stroke: var(--ux-surface); stroke-width: 2.5; transition: fill .3s; }
+.u096-ring {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: u096-pulse 1.8s ease-out infinite;
+}
+.u096.scrub .u096-ring { animation: none; opacity: 0; }
+@keyframes u096-pulse {
+  from { transform: scale(1); opacity: .7; }
+  to { transform: scale(3.2); opacity: 0; }
+}
+.u096-tag {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  background: var(--ux-ink);
+  color: var(--ux-page);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(var(--tx, 0));
+  opacity: 0;
+  transition: opacity .2s;
+}
+.u096.scrub .u096-tag { opacity: 1; }
+.u096-ev { fill: var(--ux-surface); stroke: var(--ux-accent-2); stroke-width: 2.2; }
+.u096-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--ux-line);
+}
+
+/* ─── #097 Donut that re-splits ─────────────────────────────────────────── */
+.u097 {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 430px;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 18px 16px;
+  border-radius: 30px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line), 0 30px 60px -36px var(--ux-shadow-strong);
+  overflow: hidden;
+}
+.u097-h small { display: block; font-size: 12.5px; font-weight: 700; color: var(--ux-ink-3); }
+.u097-h b { display: block; margin-top: 2px; font-size: 19px; font-weight: 850; letter-spacing: -.04em; }
+.u097-dn { position: relative; width: 216px; height: 216px; margin: 10px auto 0; }
+.u097-dn svg { width: 216px; height: 216px; overflow: visible; transform: rotate(-90deg); }
+.u097-trk { fill: none; stroke: var(--ux-surface-2); stroke-width: 26; }
+.u097-sg {
+  fill: none;
+  stroke-width: 26;
+  pointer-events: stroke;
+  cursor: pointer;
+  transition: transform .45s var(--ux-spring), stroke-width .45s var(--ux-spring), opacity .25s;
+}
+.u097.has .u097-sg:not(.on) { opacity: .38; }
+.u097-sg.on { stroke-width: 34; }
+.u097-c {
+  position: absolute;
+  inset: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.u097-c small { font-size: 12px; font-weight: 750; color: var(--ux-ink-3); }
+.u097-c b { margin-top: 2px; font-size: 19px; font-weight: 850; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+.u097-c span { margin-top: 2px; font-size: 12px; font-weight: 800; color: var(--ux-ink-2); font-variant-numeric: tabular-nums; }
+.u097-c.sw > * { animation: u097-sw .32s var(--ux-ease); }
+@keyframes u097-sw { from { opacity: 0; transform: translateY(5px); } }
+.u097-lg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: auto; padding-top: 12px; }
+.u097-it {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--ux-surface-2);
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--ux-ink);
+  text-align: left;
+  transition: background-color .2s, opacity .25s, transform .3s var(--ux-spring);
+}
+.u097-it:hover, .u097-it.on { background: var(--ux-surface-3); }
+.u097-it:active { transform: scale(.96); }
+.u097-it i {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--c);
+  box-shadow: inset 0 0 0 2px var(--c);
+  transition: background-color .25s;
+}
+.u097-it span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.u097-it small { font-size: 11px; font-weight: 750; color: var(--ux-ink-3); font-variant-numeric: tabular-nums; }
+.u097-it[aria-pressed="false"] { opacity: .5; }
+.u097-it[aria-pressed="false"] i { background: transparent; }
+.u097-it[aria-pressed="false"] span { text-decoration: line-through; }
+.u097-it:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 1px; }
+
+/* ─── #160 Conversion funnel ────────────────────────────────────────────── */
+.u160 {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  position: relative;
+  font-size: 13px;
+  line-height: 1.45;
+  background: transparent;
+}
+.u160 .funnel { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.u160 .funnel button {
+  height: 46px;
+  border: 0;
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 95% 100%, 5% 100%);
+  width: var(--w);
+  min-width: 180px;
+  background: var(--c);
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 22px;
+  transition: width .45s var(--ux-ease), filter .3s, transform .4s var(--ux-spring);
+}
+.u160 .funnel button[aria-pressed="true"] {
+  filter: brightness(1.12);
+  transform: translateX(5px);
+}
+.u160 .funnel button:focus-visible {
+  outline: none;
+  filter: brightness(1.2);
+  box-shadow: inset 0 0 0 3px #fff;
+}
+.u160 .funnel button:focus-visible b { text-decoration: underline; text-underline-offset: 4px; }
+.u160 .funnel button b { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.u160 .funnel button small { color: rgba(255, 255, 255, .92); font-size: 12px; font-variant-numeric: tabular-nums; margin-left: 8px; flex: none; }
+.u160 .status {
+  margin-top: 12px;
+  color: var(--ux-ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  min-height: 20px;
+}
+.u160 .status b { color: var(--ux-ink); }
+
+/* ─── #163 Bullet chart target ──────────────────────────────────────────── */
+.u163 {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  position: relative;
+  font-size: 13px;
+  line-height: 1.45;
+  background: transparent;
+}
+.u163 .actual-label { font-size: 13px; color: var(--ux-ink-2); }
+.u163 .actual-label b { font-size: 24px; color: var(--ux-ink); margin: 0 4px; font-variant-numeric: tabular-nums; }
+.u163 .bullet {
+  height: 44px;
+  position: relative;
+  margin-top: 26px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--ux-surface-3) 0 50%, color-mix(in srgb, var(--ux-accent) 22%, var(--ux-surface)) 50% 80%, color-mix(in srgb, var(--ux-accent) 40%, var(--ux-surface)) 80%);
+}
+.u163 .actual {
+  position: absolute;
+  height: 16px;
+  top: 14px;
+  left: 0;
+  background: var(--ux-ink);
+  border-radius: 0 4px 4px 0;
+  transition: width .45s var(--ux-spring);
+}
+.u163 .target {
+  position: absolute;
+  width: 3px;
+  top: -7px;
+  bottom: -7px;
+  background: var(--ux-danger);
+  transition: left .3s var(--ux-ease);
+}
+.u163 .target::before {
+  content: attr(data-value);
+  position: absolute;
+  top: -19px;
+  left: -12px;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--ux-danger);
+  font-variant-numeric: tabular-nums;
+}
+.u163 .ticks {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0 14px;
+  color: var(--ux-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.u163 label { display: block; font-size: 12px; color: var(--ux-ink-2); font-weight: 650; }
+.u163 input[type="range"] { width: 100%; height: 36px; accent-color: var(--ux-accent); margin: 4px 0 0; cursor: pointer; }
+.u163 .status { margin-top: 4px; color: var(--ux-ink-2); font-size: 12.5px; line-height: 1.5; }
+.u163 .status b { color: var(--ux-ink); font-variant-numeric: tabular-nums; }
+
+/* ─── Shared Lucian Dashboard Surface Card ──────────────────────────────── */
+.ux-card {
+  border-radius: 30px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line), 0 28px 56px -38px var(--ux-shadow-strong);
+  padding: 20px;
+}

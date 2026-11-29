@@ -7,11 +7,55 @@ export class CmsController {
   constructor(private readonly service: ContentService) {}
 
   private extractToken(request: Request): string {
+    const auth = request.header('Authorization');
+    if (auth && auth.startsWith('Bearer ')) return auth.slice(7).trim();
     const cookies = (request.headers.cookie ?? '')
       .split(';')
       .map(x => x.trim())
       .filter(x => x.startsWith('staff_session='));
     return cookies.length === 1 ? cookies[0].slice('staff_session='.length) : '';
+  }
+
+  /** Direct upload of media asset to Google Drive. */
+  @Post('media/upload-drive')
+  @HttpCode(201)
+  async uploadDriveMedia(
+    @Body() body: unknown,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<object> {
+    const invalid = (msg = 'Dữ liệu không hợp lệ.') => new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: msg } });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
+    const b = body as Record<string, unknown>;
+
+    const fileName = String(b.fileName || '').trim();
+    const contentType = String(b.contentType || '').trim();
+    const alt = b.alt ? String(b.alt) : undefined;
+    const source = b.source ? String(b.source) : undefined;
+
+    let buffer: Buffer;
+    if (b.base64Data && typeof b.base64Data === 'string') {
+      const cleaned = b.base64Data.replace(/^data:[^;]+;base64,/, '');
+      buffer = Buffer.from(cleaned, 'base64');
+    } else if (Buffer.isBuffer(b.buffer)) {
+      buffer = b.buffer;
+    } else {
+      throw invalid('Thiếu dữ liệu tệp nhị phân (base64Data hoặc buffer).');
+    }
+
+    if (!fileName || !contentType || buffer.length === 0) {
+      throw invalid('Tên tệp, định dạng tệp hoặc nội dung tệp không hợp lệ.');
+    }
+
+    const token = this.extractToken(request);
+    const data = await this.service.uploadDriveMedia(
+      token,
+      request.header('X-CSRF-Token') ?? '',
+      { fileName, contentType, buffer, alt, source },
+      String(response.getHeader('X-Request-Id')),
+      request.ip
+    );
+    return { data };
   }
 
   /** M01: Initiate media asset upload. */

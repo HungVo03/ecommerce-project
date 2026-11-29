@@ -1,16 +1,18 @@
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { randomBytes } from 'node:crypto';
 import { resumeDueAvailability } from './modules/catalog/availability-scheduler';
+import { getDatabasePool, closeDatabasePool } from './platform/database';
 
 /** Processes pending events in the outbox table. */
 async function processOutboxEvents(pool: Pool): Promise<void> {
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
     const events = await client.query<{
       id: string;
       event_type: string;
       aggregate_id: string;
-      payload: any;
+      payload: unknown;
       attempts: number;
     }>(
       `SELECT id, event_type, aggregate_id, payload, attempts
@@ -47,7 +49,9 @@ async function processOutboxEvents(pool: Pool): Promise<void> {
         [evt.id]
       );
     }
+    await client.query('COMMIT');
   } catch (err) {
+    try { await client.query('ROLLBACK'); } catch {}
     console.error('Outbox processor error:', err);
   } finally {
     client.release();
@@ -72,7 +76,10 @@ async function releaseExpiredReservations(pool: Pool): Promise<void> {
        LIMIT 50`
     );
 
-    for (const res of expired.rows) {
+    const expiredUnitIds: string[] = [];
+    const sortedRows = [...expired.rows].sort((a, b) => a.ingredient_id.localeCompare(b.ingredient_id));
+    for (const res of sortedRows) {
+      expiredUnitIds.push(res.order_unit_id);
       const qty = parseFloat(res.quantity) || 0;
       await client.query(
         `UPDATE ingredients
@@ -102,9 +109,43 @@ async function releaseExpiredReservations(pool: Pool): Promise<void> {
         ]
       );
     }
+
+    if (expiredUnitIds.length > 0) {
+      const affectedOrders = await client.query<{ id: string }>(
+        `SELECT DISTINCT o.id
+         FROM orders o
+         JOIN order_units u ON u.order_id = o.id
+         WHERE u.id = ANY($1::text[])
+           AND o.payment_status IN ('DUE', 'UNPAID', 'PENDING')
+           AND o.status NOT IN ('CANCELLED', 'COMPLETED')
+           AND NOT EXISTS (
+             SELECT 1 FROM order_units u2
+             JOIN stock_reservations sr2 ON sr2.order_unit_id = u2.id
+             WHERE u2.order_id = o.id AND sr2.status IN ('HELD', 'CONSUMED')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM order_units u3
+             WHERE u3.order_id = o.id AND u3.status NOT IN ('QUEUED', 'PENDING', 'CANCELLED')
+           )`,
+        [expiredUnitIds]
+      );
+
+      const orderIdsToCancel = affectedOrders.rows.map(r => r.id);
+      if (orderIdsToCancel.length > 0) {
+        await client.query(
+          `UPDATE orders SET status = 'CANCELLED', version = version + 1 WHERE id = ANY($1::text[])`,
+          [orderIdsToCancel]
+        );
+        await client.query(
+          `UPDATE order_units SET status = 'CANCELLED', version = version + 1 WHERE order_id = ANY($1::text[]) AND status IN ('QUEUED', 'PENDING')`,
+          [orderIdsToCancel]
+        );
+      }
+    }
+
     await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch {}
     console.error('Release expired reservations error:', err);
   } finally {
     client.release();
@@ -123,7 +164,7 @@ async function processScheduledPublications(pool: Pool): Promise<void> {
     }>(
       `SELECT id, revision_id, created_by
        FROM scheduled_publications
-       WHERE status = 'PENDING' AND publish_at <= now()
+       WHERE status IN ('PENDING', 'SCHEDULED') AND publish_at <= now()
        FOR UPDATE SKIP LOCKED
        LIMIT 10`
     );
@@ -149,7 +190,7 @@ async function processScheduledPublications(pool: Pool): Promise<void> {
     }
     await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch {}
     console.error('Scheduled publications worker error:', err);
   } finally {
     client.release();
@@ -167,7 +208,7 @@ async function reconcileStalePayments(pool: Pool): Promise<void> {
     }>(
       `SELECT pa.id, pa.obligation_id
        FROM payment_attempts pa
-       WHERE pa.status = 'PENDING'
+       WHERE pa.status IN ('PENDING', 'UNKNOWN')
          AND pa.created_at < now() - interval '15 minutes'
        FOR UPDATE SKIP LOCKED
        LIMIT 20`
@@ -189,15 +230,17 @@ async function reconcileStalePayments(pool: Pool): Promise<void> {
       if (ob.rows[0]?.order_id) {
         await client.query(
           `INSERT INTO payment_exceptions(id, order_id, attempt_id, kind, status)
-           VALUES($1, $2, $3, 'TIMEOUT', 'OPEN')
-           ON CONFLICT DO NOTHING`,
+           SELECT $1, $2, $3, 'TIMEOUT', 'OPEN'
+           WHERE NOT EXISTS (
+             SELECT 1 FROM payment_exceptions WHERE attempt_id = $3 AND kind = 'TIMEOUT'
+           )`,
           ['exc_' + randomBytes(8).toString('hex'), ob.rows[0].order_id, att.id]
         );
       }
     }
     await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); } catch {}
     console.error('Payment reconciliation worker error:', err);
   } finally {
     client.release();
@@ -207,7 +250,7 @@ async function reconcileStalePayments(pool: Pool): Promise<void> {
 /** Runs all background worker jobs until the process receives a termination signal. */
 async function main(): Promise<void> {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const pool = getDatabasePool();
   let stopping = false;
   process.on('SIGINT', () => { stopping = true; });
   process.on('SIGTERM', () => { stopping = true; });
@@ -227,7 +270,7 @@ async function main(): Promise<void> {
       if (!stopping) await new Promise(resolve => setTimeout(resolve, 5000));
     }
   } finally {
-    await pool.end();
+    await closeDatabasePool();
     console.log('Commerce background worker stopped cleanly.');
   }
 }

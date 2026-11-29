@@ -1,5 +1,5 @@
 import { HttpException, Injectable } from '@nestjs/common';
-import { AccessService } from '../access/access.service';
+import { AccessService, hasPermission } from '../access/access.service';
 import { ReportingRepository } from './reporting.repository';
 
 export interface AttentionItem {
@@ -11,6 +11,35 @@ export interface AttentionItem {
 export interface AttentionDashboardResponse {
   measuredAt: string;
   items: AttentionItem[];
+}
+
+const PII_KEYS = new Set([
+  'phone',
+  'sdt',
+  'address',
+  'diachi',
+  'note',
+  'ghichu',
+  'email',
+  'customername',
+  'token',
+  'password',
+  'secret',
+]);
+
+function stripPiiRecursive(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripPiiRecursive);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (PII_KEYS.has(k.toLowerCase())) continue;
+      out[k] = stripPiiRecursive(v);
+    }
+    return out;
+  }
+  return value;
 }
 
 @Injectable()
@@ -28,14 +57,13 @@ export class ReportingService {
     const canViewAny = perms.some(p =>
       [
         'payments.read',
-        'payments.manage',
+        'finance.read',
+        'cash.manage',
         'care.read',
-        'care.manage',
+        'care.write',
+        'cskh.manage',
         'inventory.read',
-        'inventory.manage',
-        'orders.read',
-        'orders.manage',
-        'dashboard.read',
+        'inventory.write',
         'pos.sell',
         'staff.manage',
         'settings.write',
@@ -51,28 +79,28 @@ export class ReportingService {
 
     const items: AttentionItem[] = [];
 
-    if (perms.includes('payments.read') || perms.includes('payments.manage')) {
+    if (hasPermission(perms, 'payments.read')) {
       const count = await this.repository.getPendingPaymentExceptionsCount();
       if (count > 0) {
         items.push({ kind: 'PAYMENT_UNKNOWN', count, target: '/payments/exceptions' });
       }
     }
 
-    if (perms.includes('care.read') || perms.includes('care.manage')) {
+    if (perms.includes('care.read') || perms.includes('care.write')) {
       const count = await this.repository.getOverdueCareCasesCount();
       if (count > 0) {
         items.push({ kind: 'CARE_OVERDUE', count, target: '/cskh' });
       }
     }
 
-    if (perms.includes('inventory.read') || perms.includes('inventory.manage')) {
+    if (perms.includes('inventory.read') || perms.includes('inventory.write')) {
       const count = await this.repository.getLowStockIngredientsCount();
       if (count > 0) {
         items.push({ kind: 'LOW_STOCK', count, target: '/inventory' });
       }
     }
 
-    if (perms.includes('orders.read') || perms.includes('orders.manage')) {
+    if (perms.includes('pos.sell')) {
       const count = await this.repository.getOverdueOrdersCount();
       if (count > 0) {
         items.push({ kind: 'ORDER_DELAYED', count, target: '/orders' });
@@ -85,26 +113,51 @@ export class ReportingService {
     };
   }
 
-  /** R01: Collect client interaction event. */
+  /** R01: Collect client interaction event with recursive PII stripping and consent enforcement. */
   async collectClientEvent(event: {
     eventId: string;
     schemaVersion: number;
     eventType: string;
     occurredAt: string;
+    customerId?: string;
+    subjectKeyHash?: string;
     properties: Record<string, unknown>;
   }): Promise<object> {
-    // Sanitize properties to prevent sensitive leakage
-    const sanitizedProps = { ...event.properties };
-    delete sanitizedProps.token;
-    delete sanitizedProps.password;
-    delete sanitizedProps.secret;
+    const customerId =
+      event.customerId ??
+      (typeof event.properties.customerId === 'string' ? event.properties.customerId : undefined);
+    const subjectKeyHash =
+      event.subjectKeyHash ??
+      (typeof event.properties.subjectKeyHash === 'string' ? event.properties.subjectKeyHash : undefined);
+
+    const consentWithdrawn = await this.repository.isAnalyticsConsentWithdrawn(customerId, subjectKeyHash);
+    if (consentWithdrawn) {
+      return { accepted: false, skipped: true, reason: 'CONSENT_WITHDRAWN' };
+    }
+
+    const sanitizedProps = stripPiiRecursive(event.properties) as Record<string, unknown>;
 
     await this.repository.recordClientEvent({
-      ...event,
+      eventId: event.eventId,
+      schemaVersion: event.schemaVersion,
+      eventType: event.eventType,
+      subjectKeyHash,
+      occurredAt: event.occurredAt,
       properties: sanitizedProps,
     });
 
     return { accepted: true };
+  }
+
+  /** S01: Polls real-time DB changes for SSE subscribers. */
+  async pollRealtimeUpdates(sinceIso: string): Promise<{
+    hasChanges: boolean;
+    latestAt: string;
+    orderIds: string[];
+    unitIds: string[];
+    outboxIds: string[];
+  }> {
+    return this.repository.pollStreamChanges(sinceIso);
   }
 
   /** R02: Conversion funnel report. */

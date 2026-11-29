@@ -3,6 +3,41 @@ info:
   title: Staff authentication API
   version: 0.1.0
 paths:
+  /api/v1/settings/public:
+    get:
+      operationId: readPublicStoreSettings
+      summary: Read public store contact details and opening hours
+      responses:
+        '200':
+          description: Public settings; administrative and payment configuration is excluded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [displayName, hotline, address, hours, deliveryFeeVnd, freeDeliveryThreshold, pickupEnabled, deliveryEnabled]
+                    properties:
+                      displayName: {type: string}
+                      hotline: {type: string}
+                      address: {type: string}
+                      deliveryFeeVnd: {type: integer, minimum: 0}
+                      freeDeliveryThreshold: {type: [integer, 'null'], minimum: 0}
+                      pickupEnabled: {type: boolean}
+                      deliveryEnabled: {type: boolean}
+                      hours:
+                        type: array
+                        items:
+                          type: object
+                          required: [dayOfWeek, opensAt, closesAt]
+                          properties:
+                            dayOfWeek: {type: integer, minimum: 0, maximum: 6}
+                            opensAt: {type: string}
+                            closesAt: {type: string}
+        '404': {description: Store configuration not found.}
   /api/v1/catalog/admin/products/{productId}/modifier-groups:
     put:
       operationId: saveModifierGroups
