@@ -17,6 +17,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: MFA_ENCRYPTION_KEY
-        value: cungtea_mfa_key_32chars_prod_2026
+        sync: false
       - key: STOREFRONT_URL
         value: https://cungtea.vercel.app
